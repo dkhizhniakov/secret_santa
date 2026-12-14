@@ -7,11 +7,17 @@ on:
       - '**/*.md'
       - 'docs/**'
       - 'infrastructure/**'
+  # No paths-ignore here: the required `build` check must always report on PRs.
+  # Deploy jobs below are gated to main and never run for pull_request events.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: deploy-prod
-  cancel-in-progress: false
+  # PR runs get a per-ref group (superseded runs are cancelled); everything else
+  # keeps the single serialized deploy-prod group and is never cancelled.
+  group: ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || 'deploy-prod' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -121,6 +127,7 @@ jobs:
   deploy-frontend:
     name: Deploy frontend
     needs: [build, deploy-backend]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -196,6 +203,7 @@ jobs:
   deploy-backend:
     name: Deploy backend
     needs: build
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment: production
     permissions:
