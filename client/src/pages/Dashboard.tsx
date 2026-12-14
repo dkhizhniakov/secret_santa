@@ -19,13 +19,11 @@ import {
   Skeleton,
   Avatar,
 } from '@mui/material';
-import {
-  Group as GroupIcon,
-  CalendarMonth,
-  CheckCircle,
-  Add,
-  Link as LinkIcon,
-} from '@mui/icons-material';
+import GroupIcon from "@mui/icons-material/Group";
+import CalendarMonth from "@mui/icons-material/CalendarMonth";
+import CheckCircle from "@mui/icons-material/CheckCircle";
+import Add from "@mui/icons-material/Add";
+import LinkIcon from "@mui/icons-material/Link";
 import * as api from '../services/api';
 import { ParticipantProfileDialog } from '../components/ParticipantProfileDialog';
 import { ParticipantProfile } from '../types';

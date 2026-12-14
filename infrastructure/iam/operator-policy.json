@@ -1,0 +1,295 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Ec2Region",
+      "Effect": "Allow",
+      "Action": "ec2:*",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "eu-south-2"
+        }
+      }
+    },
+    {
+      "Sid": "Rds",
+      "Effect": "Allow",
+      "Action": "rds:*",
+      "Resource": "arn:aws:rds:eu-south-2:027953280904:*"
+    },
+    {
+      "Sid": "RdsDescribeNoResourceLevel",
+      "Effect": "Allow",
+      "Action": "rds:Describe*",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "eu-south-2"
+        }
+      }
+    },
+    {
+      "Sid": "RdsKeepDeleteDenied",
+      "Effect": "Deny",
+      "Action": [
+        "rds:DeleteDBInstance",
+        "rds:DeleteDBSnapshot",
+        "rds:DeleteDBSubnetGroup"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "S3ProjectBuckets",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::secret-santa-*",
+        "arn:aws:s3:::secret-santa-*/*"
+      ]
+    },
+    {
+      "Sid": "S3NoDeleteStateBucket",
+      "Effect": "Deny",
+      "Action": "s3:DeleteBucket",
+      "Resource": "arn:aws:s3:::secret-santa-tfstate-*"
+    },
+    {
+      "Sid": "CloudFrontDistributionOnly",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:GetDistribution",
+        "cloudfront:GetDistributionConfig",
+        "cloudfront:UpdateDistribution",
+        "cloudfront:TagResource",
+        "cloudfront:UntagResource",
+        "cloudfront:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:cloudfront::027953280904:distribution/E2NU8JHD1R89VM"
+    },
+    {
+      "Sid": "CloudFrontOac",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:GetOriginAccessControl",
+        "cloudfront:UpdateOriginAccessControl",
+        "cloudfront:DeleteOriginAccessControl"
+      ],
+      "Resource": "arn:aws:cloudfront::027953280904:origin-access-control/*"
+    },
+    {
+      "Sid": "CloudFrontFunction",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:DescribeFunction",
+        "cloudfront:GetFunction",
+        "cloudfront:UpdateFunction",
+        "cloudfront:PublishFunction",
+        "cloudfront:DeleteFunction",
+        "cloudfront:TagResource",
+        "cloudfront:UntagResource",
+        "cloudfront:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:cloudfront::027953280904:function/secret-santa-*"
+    },
+    {
+      "Sid": "CloudFrontResponseHeadersPolicy",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:GetResponseHeadersPolicy",
+        "cloudfront:UpdateResponseHeadersPolicy",
+        "cloudfront:DeleteResponseHeadersPolicy",
+        "cloudfront:TagResource",
+        "cloudfront:UntagResource",
+        "cloudfront:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:cloudfront::027953280904:response-headers-policy/*"
+    },
+    {
+      "Sid": "CloudFrontReadManagedPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:GetCachePolicy",
+        "cloudfront:GetOriginRequestPolicy"
+      ],
+      "Resource": [
+        "arn:aws:cloudfront::027953280904:cache-policy/*",
+        "arn:aws:cloudfront::027953280904:origin-request-policy/*"
+      ]
+    },
+    {
+      "Sid": "CloudFrontNoResourceLevel",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateFunction",
+        "cloudfront:CreateResponseHeadersPolicy",
+        "cloudfront:CreateOriginAccessControl",
+        "cloudfront:CreateOriginRequestPolicy",
+        "cloudfront:CreateCachePolicy",
+        "cloudfront:List*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AcmRequestUsEast1",
+      "Effect": "Allow",
+      "Action": "acm:RequestCertificate",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
+    },
+    {
+      "Sid": "AcmCertificate",
+      "Effect": "Allow",
+      "Action": [
+        "acm:DescribeCertificate",
+        "acm:GetCertificate",
+        "acm:ListTagsForCertificate",
+        "acm:AddTagsToCertificate",
+        "acm:RemoveTagsFromCertificate",
+        "acm:UpdateCertificateOptions",
+        "acm:DeleteCertificate"
+      ],
+      "Resource": "arn:aws:acm:us-east-1:027953280904:certificate/07d6d9c1-b144-488c-8b42-b17224e61627",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
+    },
+    {
+      "Sid": "Route53RecordsProjectNames",
+      "Effect": "Allow",
+      "Action": "route53:ChangeResourceRecordSets",
+      "Resource": "arn:aws:route53:::hostedzone/Z0646873HPMWADECDM94",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "route53:ChangeResourceRecordSetsNormalizedRecordNames": [
+            "santa.dkweb.net",
+            "*.santa.dkweb.net"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "IamRolesAndProfiles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:UpdateRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:CreateInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile"
+      ],
+      "Resource": [
+        "arn:aws:iam::027953280904:role/secret-santa-*",
+        "arn:aws:iam::027953280904:instance-profile/secret-santa-*"
+      ]
+    },
+    {
+      "Sid": "IamPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:DeletePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:TagPolicy",
+        "iam:UntagPolicy"
+      ],
+      "Resource": "arn:aws:iam::027953280904:policy/secret-santa-*"
+    },
+    {
+      "Sid": "PassRoleToEc2",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::027953280904:role/secret-santa-*",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "ec2.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "GithubOidcProvider",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider",
+        "iam:UntagOpenIDConnectProvider",
+        "iam:UpdateOpenIDConnectProviderThumbprint",
+        "iam:AddClientIDToOpenIDConnectProvider"
+      ],
+      "Resource": "arn:aws:iam::027953280904:oidc-provider/token.actions.githubusercontent.com"
+    },
+    {
+      "Sid": "SsmProjectParameters",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter",
+        "ssm:DeleteParameter",
+        "ssm:AddTagsToResource",
+        "ssm:RemoveTagsFromResource"
+      ],
+      "Resource": "arn:aws:ssm:eu-south-2:027953280904:parameter/secret-santa/*"
+    },
+    {
+      "Sid": "KmsDescribeKey",
+      "Effect": "Allow",
+      "Action": "kms:DescribeKey",
+      "Resource": [
+        "arn:aws:kms:eu-south-2:027953280904:key/*",
+        "arn:aws:kms:eu-south-2:027953280904:alias/aws/rds",
+        "arn:aws:kms:eu-south-2:027953280904:alias/aws/ssm"
+      ]
+    },
+    {
+      "Sid": "KmsViaRdsSsm",
+      "Effect": "Allow",
+      "Action": [
+        "kms:Decrypt",
+        "kms:Encrypt",
+        "kms:GenerateDataKey*",
+        "kms:ReEncrypt*"
+      ],
+      "Resource": "arn:aws:kms:eu-south-2:027953280904:key/*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": [
+            "rds.eu-south-2.amazonaws.com",
+            "ssm.eu-south-2.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "KmsGrantForAwsResources",
+      "Effect": "Allow",
+      "Action": "kms:CreateGrant",
+      "Resource": "arn:aws:kms:eu-south-2:027953280904:key/*",
+      "Condition": {
+        "Bool": {
+          "kms:GrantIsForAWSResource": "true"
+        },
+        "StringEquals": {
+          "kms:ViaService": [
+            "rds.eu-south-2.amazonaws.com",
+            "ssm.eu-south-2.amazonaws.com"
+          ]
+        }
+      }
+    }
+  ]
+}

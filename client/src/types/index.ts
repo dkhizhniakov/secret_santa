@@ -86,7 +86,7 @@ export interface Assignment {
 }
 
 // Профиль участника в розыгрыше (расширенный Member)
-export interface ParticipantProfile extends UpdateProfileRequest {}
+export type ParticipantProfile = UpdateProfileRequest;
 
 // Полная информация о получателе подарка
 export interface Giftee {

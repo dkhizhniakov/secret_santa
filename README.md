@@ -16,8 +16,8 @@
 
 | Компонент | Технологии |
 |-----------|------------|
-| **Frontend** | React 18, TypeScript, Vite, Material-UI, TanStack Query |
-| **Backend** | Go 1.21, Gin, GORM, AWS SDK |
+| **Frontend** | React 19, TypeScript, Vite, Material-UI, TanStack Query |
+| **Backend** | Go 1.26, Gin, GORM, AWS SDK |
 | **Database** | PostgreSQL 15 |
 | **Storage** | AWS S3 (аватары) |
 | **Deploy** | AWS (EC2 + RDS + S3 + CloudFront + Route 53) |
@@ -58,7 +58,7 @@ secret_santa/
 ### Требования
 
 - Docker
-- Go 1.21+
+- Go 1.26+
 - Node.js 18+
 
 ### Локальная разработка (с hot reload)
@@ -139,8 +139,11 @@ DB_USER=postgres
 DB_PASSWORD=postgres
 DB_NAME=secret_santa
 
-# JWT
-JWT_SECRET=your-secret-key
+# JWT (минимум 32 байта в production: openssl rand -base64 32)
+JWT_SECRET=your-secret-key-at-least-32-bytes
+
+# Шифрование чата (base64 от 32 байт: openssl rand -base64 32)
+ENCRYPTION_KEY=base64-of-32-random-bytes
 
 # CORS & URLs
 CORS_ORIGINS=http://localhost:3000
@@ -150,9 +153,13 @@ SERVER_URL=http://localhost:8080  # Backend URL
 # OAuth
 GOOGLE_CLIENT_ID=your-google-client-id
 GOOGLE_CLIENT_SECRET=your-google-client-secret
+YANDEX_CLIENT_ID=your-yandex-client-id
+YANDEX_CLIENT_SECRET=your-yandex-client-secret
 TELEGRAM_BOT_TOKEN=your-telegram-bot-token
+VK_CLIENT_ID=your-vk-app-id  # опционально
 
-# AWS S3 (для аватаров)
+# AWS S3 (для аватаров). В production используется роль инстанса (instance role);
+# ключи нужны только для локальной разработки
 AWS_ACCESS_KEY_ID=your-aws-access-key
 AWS_SECRET_ACCESS_KEY=your-aws-secret-key
 AWS_REGION=eu-south-2

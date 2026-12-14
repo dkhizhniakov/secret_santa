@@ -1,10 +1,10 @@
 # Build stage
-FROM golang:1.25.5-alpine AS builder
+FROM golang:1.26.12-alpine AS builder
 
 WORKDIR /app
 
 # Install dependencies
-RUN apk add --no-cache git
+RUN apk add --no-cache git ca-certificates
 
 # Copy go mod files
 COPY go.mod go.sum* ./
@@ -22,7 +22,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o main ./cmd/api
 
 # Production stage
-FROM alpine:3.19
+FROM alpine:3.23
 
 WORKDIR /app
 
@@ -46,7 +46,7 @@ EXPOSE 8080
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget --quiet --tries=1 --spider http://localhost:8080/health || exit 1
+  CMD wget --quiet --tries=1 --spider http://127.0.0.1:8080/api/health || exit 1
 
 CMD ["./main"]
 

@@ -8,7 +8,7 @@ import {
 } from "@mui/material";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import * as flags from "country-flag-icons/react/3x2";
+import { getCountryFlagComponent } from "../utils/countries";
 
 const languages = [
   { code: "ru", name: "Русский", flagCode: "RU" },
@@ -18,7 +18,7 @@ const languages = [
 
 // Получаем компонент флага страны из библиотеки
 const getFlagComponent = (countryCode: string) => {
-  const FlagComponent = (flags as any)[countryCode];
+  const FlagComponent = getCountryFlagComponent(countryCode);
   return FlagComponent ? (
     <FlagComponent
       style={{ width: "24px", height: "16px", borderRadius: "2px" }}

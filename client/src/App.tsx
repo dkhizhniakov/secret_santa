@@ -1,18 +1,24 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { ThemeProvider, CssBaseline } from '@mui/material';
+import { ThemeProvider, CssBaseline, Box, CircularProgress } from '@mui/material';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { theme } from './theme';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import AuthCallback from './pages/AuthCallback';
-import Dashboard from './pages/Dashboard';
-import Profile from './pages/Profile';
-import CreateRaffle from './pages/CreateRaffle';
-import RaffleDetail from './pages/RaffleDetail';
-import JoinRaffle from './pages/JoinRaffle';
-import GifteePage from './pages/GifteePage';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Profile = lazy(() => import('./pages/Profile'));
+const CreateRaffle = lazy(() => import('./pages/CreateRaffle'));
+const RaffleDetail = lazy(() => import('./pages/RaffleDetail'));
+const JoinRaffle = lazy(() => import('./pages/JoinRaffle'));
+const GifteePage = lazy(() => import('./pages/GifteePage'));
+
+const PageFallback = () => (
+  <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '50vh' }}>
+    <CircularProgress />
+  </Box>
+);
 
 const queryClient = new QueryClient();
 
@@ -50,6 +56,7 @@ function App() {
         <CssBaseline />
         <AuthProvider>
           <BrowserRouter>
+            <Suspense fallback={<PageFallback />}>
             <Routes>
               <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
               <Route path="/auth/callback" element={<AuthCallback />} />
@@ -62,6 +69,7 @@ function App() {
                 <Route path="raffle/:id/giftee" element={<GifteePage />} />
               </Route>
             </Routes>
+            </Suspense>
           </BrowserRouter>
         </AuthProvider>
       </ThemeProvider>

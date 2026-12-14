@@ -67,9 +67,9 @@ type Group struct {
 // Member (Participant) - участник конкретного розыгрыша
 type Member struct {
 	ID      uuid.UUID `gorm:"type:uuid;primary_key;default:gen_random_uuid()"`
-	GroupID uuid.UUID `gorm:"type:uuid;not null"`
+	GroupID uuid.UUID `gorm:"type:uuid;not null;index:idx_members_group_id"`
 	Group   Group     `gorm:"foreignKey:GroupID"`
-	UserID  uuid.UUID `gorm:"type:uuid;not null"`
+	UserID  uuid.UUID `gorm:"type:uuid;not null;index:idx_members_user_id"`
 	User    User      `gorm:"foreignKey:UserID"`
 
 	// Профиль участника в этом розыгрыше (копируется из UserProfile при вступлении)
@@ -94,7 +94,7 @@ type Member struct {
 	AntiWishlist *string `gorm:"type:text" json:"anti_wishlist"`
 
 	// Кому дарит (заполняется после жеребьевки)
-	GifteeID *uuid.UUID `gorm:"type:uuid" json:"giftee_id"`
+	GifteeID *uuid.UUID `gorm:"type:uuid;index:idx_members_giftee_id" json:"giftee_id"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -105,8 +105,8 @@ type Exclusion struct {
 	ID           uuid.UUID `gorm:"type:uuid;primary_key;default:gen_random_uuid()" json:"id"`
 	GroupID      uuid.UUID `gorm:"type:uuid;not null;index:idx_group_exclusion" json:"group_id"`
 	Group        Group     `gorm:"foreignKey:GroupID" json:"-"`
-	ParticipantA uuid.UUID `gorm:"type:uuid;not null" json:"participant_a_id"` // A не может дарить B
-	ParticipantB uuid.UUID `gorm:"type:uuid;not null" json:"participant_b_id"` // B не может дарить A (двусторонне)
+	ParticipantA uuid.UUID `gorm:"type:uuid;not null;index:idx_exclusions_participant_a" json:"participant_a_id"` // A не может дарить B
+	ParticipantB uuid.UUID `gorm:"type:uuid;not null;index:idx_exclusions_participant_b" json:"participant_b_id"` // B не может дарить A (двусторонне)
 	MemberA      Member    `gorm:"foreignKey:ParticipantA" json:"-"`
 	MemberB      Member    `gorm:"foreignKey:ParticipantB" json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -115,8 +115,8 @@ type Exclusion struct {
 
 type Assignment struct {
 	ID         uuid.UUID `gorm:"type:uuid;primary_key;default:gen_random_uuid()"`
-	GroupID    uuid.UUID `gorm:"type:uuid;not null"`
-	GiverID    uuid.UUID `gorm:"type:uuid;not null"`
+	GroupID    uuid.UUID `gorm:"type:uuid;not null;index:idx_assignments_group_giver,priority:1"`
+	GiverID    uuid.UUID `gorm:"type:uuid;not null;index:idx_assignments_group_giver,priority:2"`
 	ReceiverID uuid.UUID `gorm:"type:uuid;not null"`
 	Giver      User      `gorm:"foreignKey:GiverID"`
 	Receiver   User      `gorm:"foreignKey:ReceiverID"`
@@ -126,12 +126,12 @@ type Assignment struct {
 // Message - сообщение в анонимном чате между дарителем и получателем
 type Message struct {
 	ID        uuid.UUID  `gorm:"type:uuid;primary_key;default:gen_random_uuid()" json:"id"`
-	GroupID   uuid.UUID  `gorm:"type:uuid;not null;index:idx_group_chat" json:"group_id"`
-	SantaID   uuid.UUID  `gorm:"type:uuid;not null;index:idx_santa_chat" json:"santa_id"`   // Member ID дарителя
-	GifteeID  uuid.UUID  `gorm:"type:uuid;not null;index:idx_giftee_chat" json:"giftee_id"` // Member ID получателя
-	FromSanta bool       `gorm:"not null" json:"from_santa"`                                // true = от дарителя, false = от получателя
+	GroupID   uuid.UUID  `gorm:"type:uuid;not null;index:idx_chat_pair,priority:1" json:"group_id"`
+	SantaID   uuid.UUID  `gorm:"type:uuid;not null;index:idx_chat_pair,priority:2" json:"santa_id"`  // Member ID дарителя
+	GifteeID  uuid.UUID  `gorm:"type:uuid;not null;index:idx_chat_pair,priority:3" json:"giftee_id"` // Member ID получателя
+	FromSanta bool       `gorm:"not null" json:"from_santa"`                                         // true = от дарителя, false = от получателя
 	Content   string     `gorm:"type:text;not null" json:"content"`
 	ReadAt    *time.Time `json:"read_at"`
-	CreatedAt time.Time  `json:"created_at"`
+	CreatedAt time.Time  `gorm:"index:idx_chat_pair,priority:4" json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
 }

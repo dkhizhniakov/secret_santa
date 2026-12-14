@@ -3,150 +3,380 @@ name: Deploy
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'infrastructure/**'
   workflow_dispatch:
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   # ===========================================
-  # Deploy Frontend to S3 + CloudFront
+  # Build + test (no AWS access)
   # ===========================================
-  deploy-frontend:
-    name: 🌐 Deploy Frontend
+  build:
+    name: Build and test
     runs-on: ubuntu-latest
-    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: secret_santa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d secret_santa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Load deploy config
         id: config
         run: |
-          echo "ec2_host=$(jq -r '.ec2_host' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "s3_bucket=$(jq -r '.s3_bucket' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "cloudfront_id=$(jq -r '.cloudfront_distribution_id' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "db_host=$(jq -r '.db_host' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "domain=$(jq -r '.domain' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "api_url=$(jq -r '.api_url' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "aws_region=$(jq -r '.aws_region' deploy-config.json)" >> $GITHUB_OUTPUT
+          echo "api_url=$(jq -r '.api_url' deploy-config.json)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
           cache-dependency-path: client/package-lock.json
 
-      - name: Install dependencies
-        run: |
-          cd client
-          npm ci
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci
 
-      - name: Build
+      - name: Lint client
+        working-directory: client
+        run: npm run lint
+
+      - name: Test client
+        working-directory: client
+        run: npm test
+
+      - name: Build client
+        working-directory: client
+        env:
+          API_URL: ${{ steps.config.outputs.api_url }}
         run: |
-          cd client
-          echo "VITE_API_URL=${{ steps.config.outputs.api_url }}" > .env.production
+          echo "VITE_API_URL=${API_URL}" > .env.production
           npm run build
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ steps.config.outputs.aws_region }}
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
 
-      - name: Deploy to S3
-        run: |
-          aws s3 sync client/build/ s3://${{ steps.config.outputs.s3_bucket }} --delete
+      - name: Go vet
+        working-directory: server
+        run: go vet ./...
 
-      - name: Invalidate CloudFront
-        run: |
-          aws cloudfront create-invalidation \
-            --distribution-id ${{ steps.config.outputs.cloudfront_id }} \
-            --paths "/*"
+      - name: Go test
+        working-directory: server
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/secret_santa_test?sslmode=disable
+        run: go test ./...
+
+      - name: Build server binary
+        working-directory: server
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: go build -trimpath -ldflags='-s -w' -o dist/secret-santa-api ./cmd/api
+
+      - name: Upload server binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-binary
+          path: server/dist/secret-santa-api
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload client build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-build
+          path: client/build
+          if-no-files-found: error
+          retention-days: 7
 
   # ===========================================
-  # Deploy Backend to EC2
+  # Deploy Frontend to S3 + CloudFront
   # ===========================================
-  deploy-backend:
-    name: 🚀 Deploy Backend
+  deploy-frontend:
+    name: Deploy frontend
+    needs: [build, deploy-backend]
     runs-on: ubuntu-latest
-    
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check deploy config
+        run: |
+          if ! jq -e '.deploy_role_arn and .region and .deploy_bucket and .s3_bucket and .cloudfront_distribution_id and .instance_name_tag and .ssm_prefix' deploy-config.json > /dev/null; then
+            echo "::error::deploy-config.json is missing required keys: run terraform apply and commit the regenerated deploy-config.json"
+            exit 1
+          fi
 
       - name: Load deploy config
         id: config
         run: |
-          echo "ec2_host=$(jq -r '.ec2_host' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "db_host=$(jq -r '.db_host' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "domain=$(jq -r '.domain' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "aws_region=$(jq -r '.aws_region' deploy-config.json)" >> $GITHUB_OUTPUT
-          echo "s3_bucket=$(jq -r '.s3_bucket' deploy-config.json)" >> $GITHUB_OUTPUT
+          {
+            echo "region=$(jq -r '.region' deploy-config.json)"
+            echo "s3_bucket=$(jq -r '.s3_bucket' deploy-config.json)"
+            echo "cloudfront_id=$(jq -r '.cloudfront_distribution_id' deploy-config.json)"
+            echo "role_arn=$(jq -r '.deploy_role_arn' deploy-config.json)"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Setup SSH
-        run: |
-          mkdir -p ~/.ssh
-          echo "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/id_rsa
-          chmod 600 ~/.ssh/id_rsa
-          ssh-keyscan -H ${{ steps.config.outputs.ec2_host }} >> ~/.ssh/known_hosts
+      - name: Download client build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-build
+          path: client-build
 
-      - name: Create .env file
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.config.outputs.role_arn }}
+          aws-region: ${{ steps.config.outputs.region }}
+
+      - name: Sync to S3
         env:
-          DB_HOST: ${{ steps.config.outputs.db_host }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          DB_USER: ${{ secrets.DB_USER }}
+          BUCKET: ${{ steps.config.outputs.s3_bucket }}
+        run: |
+          set -euo pipefail
+          # 1. Hashed assets first (no delete yet, so old index.html keeps working)
+          if [ -d client-build/assets ]; then
+            aws s3 sync client-build/assets "s3://${BUCKET}/assets" \
+              --cache-control "public,max-age=31536000,immutable"
+          fi
+          # 2. Root files (index.html etc.); avatars/* is user data and never touched
+          aws s3 sync client-build "s3://${BUCKET}" \
+            --delete --exclude "assets/*" --exclude "avatars/*" \
+            --cache-control "no-cache"
+          # 3. Remove stale assets
+          if [ -d client-build/assets ]; then
+            aws s3 sync client-build/assets "s3://${BUCKET}/assets" --delete \
+              --cache-control "public,max-age=31536000,immutable"
+          fi
+
+      - name: Invalidate CloudFront
+        env:
+          DIST_ID: ${{ steps.config.outputs.cloudfront_id }}
+        run: |
+          set -euo pipefail
+          id=$(aws cloudfront create-invalidation --distribution-id "$DIST_ID" \
+            --paths "/" "/index.html" --query 'Invalidation.Id' --output text)
+          aws cloudfront wait invalidation-completed --distribution-id "$DIST_ID" --id "$id"
+
+  # ===========================================
+  # Deploy Backend to EC2 via SSM (no SSH)
+  # ===========================================
+  deploy-backend:
+    name: Deploy backend
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check deploy config
+        run: |
+          if ! jq -e '.deploy_role_arn and .region and .deploy_bucket and .s3_bucket and .cloudfront_distribution_id and .instance_name_tag and .ssm_prefix' deploy-config.json > /dev/null; then
+            echo "::error::deploy-config.json is missing required keys: run terraform apply and commit the regenerated deploy-config.json"
+            exit 1
+          fi
+
+      - name: Load deploy config
+        id: config
+        run: |
+          {
+            echo "region=$(jq -r '.region' deploy-config.json)"
+            echo "domain=$(jq -r '.domain' deploy-config.json)"
+            echo "role_arn=$(jq -r '.deploy_role_arn' deploy-config.json)"
+            echo "deploy_bucket=$(jq -r '.deploy_bucket' deploy-config.json)"
+            echo "instance_name_tag=$(jq -r '.instance_name_tag' deploy-config.json)"
+            echo "ssm_prefix=$(jq -r '.ssm_prefix' deploy-config.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.config.outputs.role_arn }}
+          aws-region: ${{ steps.config.outputs.region }}
+
+      - name: Write secrets to SSM Parameter Store
+        env:
+          PREFIX: ${{ steps.config.outputs.ssm_prefix }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          DOMAIN: ${{ steps.config.outputs.domain }}
+          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ steps.config.outputs.aws_region }}
-          S3_BUCKET: ${{ steps.config.outputs.s3_bucket }}
-          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          YANDEX_CLIENT_ID: ${{ secrets.YANDEX_CLIENT_ID }}
+          YANDEX_CLIENT_SECRET: ${{ secrets.YANDEX_CLIENT_SECRET }}
+          VK_CLIENT_ID: ${{ secrets.VK_CLIENT_ID }}
         run: |
-          printf '%s\n' \
-            "PORT=8080" \
-            "ENV=production" \
-            "DB_HOST=${DB_HOST}" \
-            "DB_PORT=5432" \
-            "DB_USER=${DB_USER}" \
-            "DB_PASSWORD=${DB_PASSWORD}" \
-            "DB_NAME=secret_santa" \
-            "JWT_SECRET=${JWT_SECRET}" \
-            "CORS_ORIGINS=https://${DOMAIN}" \
-            "BASE_URL=https://${DOMAIN}" \
-            "SERVER_URL=https://${DOMAIN}" \
-            "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}" \
-            "GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}" \
-            "TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}" \
-            "AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}" \
-            "AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}" \
-            "AWS_REGION=${AWS_REGION}" \
-            "S3_BUCKET=${S3_BUCKET}" \
-            "ENCRYPTION_KEY=${ENCRYPTION_KEY}" \
-            > .env
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          for name in JWT_SECRET ENCRYPTION_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
+                      TELEGRAM_BOT_TOKEN YANDEX_CLIENT_ID YANDEX_CLIENT_SECRET VK_CLIENT_ID; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then
+              echo "Skipping $name (empty)"
+              continue
+            fi
+            echo "::add-mask::$value"
+            # Pass the value through a JSON file so the CLI never interprets it
+            # (e.g. a leading file:// or a leading dash).
+            jq -n --arg n "$PREFIX/$name" --arg v "$value" \
+              '{Name:$n, Value:$v, Type:"SecureString", Overwrite:true}' > "$tmp"
+            aws ssm put-parameter --cli-input-json "file://$tmp" > /dev/null
+            echo "Wrote $PREFIX/$name"
+          done
 
-      - name: Upload files to EC2
-        run: |
-          ssh ubuntu@${{ steps.config.outputs.ec2_host }} "rm -rf /opt/secret-santa/server"
-          scp .env ubuntu@${{ steps.config.outputs.ec2_host }}:/opt/secret-santa/.env
-          scp -r server ubuntu@${{ steps.config.outputs.ec2_host }}:/opt/secret-santa/
+      - name: Download server binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-binary
+          path: server-binary
 
-      - name: Build and run Docker on EC2
+      - name: Package release
+        env:
+          SHA: ${{ github.sha }}
         run: |
-          ssh ubuntu@${{ steps.config.outputs.ec2_host }} << 'ENDSSH'
-            cd /opt/secret-santa
-            docker build --build-arg CACHEBUST=$(date +%s) -t secret-santa-api ./server
-            docker stop api 2>/dev/null || true
-            docker rm api 2>/dev/null || true
-            docker run -d --name api --restart always -p 8080:8080 --env-file .env secret-santa-api
-            sleep 5
-            curl -f http://localhost:8080/health || exit 1
-          ENDSSH
+          set -euo pipefail
+          stage=$(mktemp -d)
+          cp -r deploy "$stage/deploy"
+          install -m 0755 server-binary/secret-santa-api "$stage/secret-santa-api"
+          tar -czf "release-${SHA}.tar.gz" -C "$stage" secret-santa-api deploy
+          ls -lh "release-${SHA}.tar.gz"
+
+      - name: Upload release to S3
+        env:
+          SHA: ${{ github.sha }}
+          DEPLOY_BUCKET: ${{ steps.config.outputs.deploy_bucket }}
+        run: |
+          aws s3 cp "release-${SHA}.tar.gz" "s3://${DEPLOY_BUCKET}/releases/release-${SHA}.tar.gz"
+
+      - name: Find instance
+        id: instance
+        env:
+          NAME_TAG: ${{ steps.config.outputs.instance_name_tag }}
+        run: |
+          set -euo pipefail
+          ids=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=${NAME_TAG}" "Name=instance-state-name,Values=running" \
+            --query 'Reservations[].Instances[].InstanceId' --output text)
+          count=$(wc -w <<< "$ids")
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly 1 running instance tagged Name=${NAME_TAG}, found ${count} (${ids})"
+            exit 1
+          fi
+          echo "id=${ids}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy on instance via SSM
+        env:
+          SHA: ${{ github.sha }}
+          INSTANCE_ID: ${{ steps.instance.outputs.id }}
+          DEPLOY_BUCKET: ${{ steps.config.outputs.deploy_bucket }}
+          SSM_PREFIX: ${{ steps.config.outputs.ssm_prefix }}
+          REGION: ${{ steps.config.outputs.region }}
+        run: |
+          set -euo pipefail
+
+          # AWS-RunShellScript runs commands with /bin/sh (dash on Ubuntu), which
+          # lacks `set -o pipefail`. Ship the script base64-encoded (no quoting
+          # pitfalls) and run it explicitly under bash.
+          read -r -d '' SCRIPT <<EOS || true
+          set -euo pipefail
+          export AWS_DEFAULT_REGION='${REGION}'
+          D=/opt/secret-santa/releases/${SHA}
+          T=\$(mktemp -d)
+          trap 'rm -rf "\$T"' EXIT
+          mkdir -p "\$D"
+          aws s3 cp 's3://${DEPLOY_BUCKET}/releases/release-${SHA}.tar.gz' "\$T/release.tar.gz"
+          tar -xzf "\$T/release.tar.gz" -C "\$D"
+          cd "\$D"
+          bash deploy/ec2-deploy.sh '${SHA}' '${DEPLOY_BUCKET}' '${SSM_PREFIX}' '${REGION}'
+          EOS
+
+          b64=$(printf '%s\n' "$SCRIPT" | base64 -w0)
+          cmd="f=\$(mktemp) && printf %s '${b64}' | base64 -d > \"\$f\" && { bash \"\$f\"; rc=\$?; rm -f \"\$f\"; exit \$rc; }"
+          params=$(jq -n --arg s "$cmd" '{commands: [$s], executionTimeout: ["900"]}')
+          cmd_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "secret-santa deploy ${SHA}" \
+            --timeout-seconds 900 \
+            --parameters "$params" \
+            --query 'Command.CommandId' --output text)
+          echo "SSM command: $cmd_id"
+
+          status=Pending
+          deadline=$(( $(date +%s) + 900 ))
+          while :; do
+            sleep 10
+            if ! status=$(aws ssm get-command-invocation --command-id "$cmd_id" \
+                  --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null); then
+              status=Pending   # invocation not registered yet
+            fi
+            echo "status: $status"
+            case "$status" in
+              Success|Failed|Cancelled|TimedOut) break ;;
+            esac
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for SSM command"
+              status=TimedOut
+              break
+            fi
+          done
+
+          inv=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$INSTANCE_ID" --output json || echo '{}')
+          echo "::group::StandardOutput"
+          jq -r '.StandardOutputContent // ""' <<< "$inv"
+          echo "::endgroup::"
+          echo "::group::StandardError"
+          jq -r '.StandardErrorContent // ""' <<< "$inv"
+          echo "::endgroup::"
+
+          if [ "$status" != "Success" ]; then
+            echo "::error::Remote deploy finished with status $status"
+            exit 1
+          fi
 
       - name: Verify deployment
+        env:
+          DOMAIN: ${{ steps.config.outputs.domain }}
         run: |
-          sleep 10
-          curl -f https://${{ steps.config.outputs.domain }}/api/health || echo "Waiting for DNS..."
+          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors \
+            "https://${DOMAIN}/api/health"

@@ -7,26 +7,28 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"golang.org/x/time/rate"
 
 	"secret-santa/internal/crypto"
+	"secret-santa/internal/middleware"
 	"secret-santa/internal/models"
 )
 
+// chatHistoryLimit is the number of most recent messages returned by the chat history endpoints.
+const chatHistoryLimit = 200
+
+func reverseMessages(m []models.Message) {
+	for i, j := 0, len(m)-1; i < j; i, j = i+1, j-1 {
+		m[i], m[j] = m[j], m[i]
+	}
+}
+
 // validateToken проверяет JWT токен и возвращает user_id
 func (h *Handler) validateToken(tokenString string) (uuid.UUID, error) {
-	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-		return []byte(h.cfg.JWTSecret), nil
-	})
-
-	if err != nil || !token.Valid {
+	claims, err := middleware.ParseToken(h.cfg.JWTSecret, tokenString)
+	if err != nil {
 		return uuid.Nil, errors.New("invalid token")
-	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return uuid.Nil, errors.New("invalid token claims")
 	}
 
 	userIDStr, ok := claims["sub"].(string)
@@ -85,7 +87,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 	}
 
 	// Апгрейдим HTTP соединение до WebSocket
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}
@@ -98,6 +100,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 		userID:   userID,
 		memberID: member.ID,
 		groupID:  groupID,
+		limiter:  rate.NewLimiter(msgRatePerSec, msgBurst),
 	}
 
 	// Регистрируем клиента в Hub
@@ -136,11 +139,13 @@ func (h *Handler) GetChatWithGiftee(c *gin.Context) {
 	var messages []models.Message
 	if err := h.DB.Where("group_id = ? AND santa_id = ? AND giftee_id = ?",
 		groupID, member.ID, *member.GifteeID).
-		Order("created_at ASC").
+		Order("created_at DESC").
+		Limit(chatHistoryLimit).
 		Find(&messages).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch messages"})
 		return
 	}
+	reverseMessages(messages) // newest-first -> chronological
 
 	// Помечаем все непрочитанные сообщения от получателя как прочитанные
 	now := time.Now()
@@ -202,11 +207,13 @@ func (h *Handler) GetChatWithSanta(c *gin.Context) {
 	var messages []models.Message
 	if err := h.DB.Where("group_id = ? AND santa_id = ? AND giftee_id = ?",
 		groupID, santa.ID, member.ID).
-		Order("created_at ASC").
+		Order("created_at DESC").
+		Limit(chatHistoryLimit).
 		Find(&messages).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch messages"})
 		return
 	}
+	reverseMessages(messages) // newest-first -> chronological
 
 	// Помечаем все непрочитанные сообщения от дарителя как прочитанные
 	now := time.Now()

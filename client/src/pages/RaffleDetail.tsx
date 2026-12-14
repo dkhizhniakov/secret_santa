@@ -19,17 +19,15 @@ import {
   Snackbar,
   Tooltip,
 } from "@mui/material";
-import {
-  ArrowBack,
-  ContentCopy,
-  Shuffle,
-  Delete,
-  CardGiftcard,
-  CalendarMonth,
-  CheckCircle,
-  Warning,
-  PersonRemove,
-} from "@mui/icons-material";
+import ArrowBack from "@mui/icons-material/ArrowBack";
+import ContentCopy from "@mui/icons-material/ContentCopy";
+import Shuffle from "@mui/icons-material/Shuffle";
+import Delete from "@mui/icons-material/Delete";
+import CardGiftcard from "@mui/icons-material/CardGiftcard";
+import CalendarMonth from "@mui/icons-material/CalendarMonth";
+import CheckCircle from "@mui/icons-material/CheckCircle";
+import Warning from "@mui/icons-material/Warning";
+import PersonRemove from "@mui/icons-material/PersonRemove";
 import * as api from "../services/api";
 import { ParticipantProfileDialog } from "../components/ParticipantProfileDialog";
 import { ExclusionsManager } from "../components/ExclusionsManager";

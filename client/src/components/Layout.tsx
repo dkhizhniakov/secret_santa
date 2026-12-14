@@ -15,7 +15,10 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
-import { CardGiftcard, Add, Logout, Person } from "@mui/icons-material";
+import CardGiftcard from "@mui/icons-material/CardGiftcard";
+import Add from "@mui/icons-material/Add";
+import Logout from "@mui/icons-material/Logout";
+import Person from "@mui/icons-material/Person";
 import { useAuth } from "../context/AuthContext";
 import LanguageSwitcher from "./LanguageSwitcher";
 

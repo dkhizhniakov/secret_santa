@@ -23,7 +23,9 @@ import {
   Alert,
   CircularProgress,
 } from "@mui/material";
-import { Delete, Add, Block } from "@mui/icons-material";
+import Delete from "@mui/icons-material/Delete";
+import Add from "@mui/icons-material/Add";
+import Block from "@mui/icons-material/Block";
 import * as api from "../services/api";
 import { Member } from "../types";
 

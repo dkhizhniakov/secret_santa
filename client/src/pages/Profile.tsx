@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,7 @@ import {
   Alert,
   CircularProgress,
 } from "@mui/material";
-import { Save as SaveIcon } from "@mui/icons-material";
+import SaveIcon from "@mui/icons-material/Save";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   matchIsValidTel,
@@ -35,7 +36,7 @@ import {
   MAX_WISHLIST_LENGTH,
 } from "../utils/validator";
 
-const getProfileSchema = (t: (key: string, params?: any) => string) =>
+const getProfileSchema = (t: TFunction) =>
   z.object({
     name: z
       .string()

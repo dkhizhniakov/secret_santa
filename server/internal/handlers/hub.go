@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"golang.org/x/time/rate"
 	"gorm.io/gorm"
 
 	"secret-santa/internal/crypto"
@@ -24,6 +27,7 @@ type Client struct {
 	userID   uuid.UUID
 	memberID uuid.UUID // ID участника в конкретном розыгрыше
 	groupID  uuid.UUID
+	limiter  *rate.Limiter
 }
 
 // Hub управляет всеми WebSocket соединениями
@@ -59,17 +63,38 @@ type ChatMessage struct {
 const (
 	writeWait      = 10 * time.Second
 	pongWait       = 60 * time.Second
-	pingPeriod     = (pongWait * 9) / 10
-	maxMessageSize = 512 * 1024 // 512 KB
+	pingPeriod     = 25 * time.Second // < CloudFront 60s origin read timeout
+	maxMessageSize = 64 * 1024        // 64 KB (limit is 10000 characters per message)
+
+	// Per-connection message rate limit
+	msgRatePerSec = 5
+	msgBurst      = 10
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin: func(r *http.Request) bool {
-		// В production нужно проверять origin
-		return true
-	},
+// originChecker returns a websocket CheckOrigin func allowing only configured CORS origins.
+// In non-production, empty Origin (non-browser clients) and localhost origins are also allowed.
+func originChecker(allowed []string, production bool) func(r *http.Request) bool {
+	set := make(map[string]bool, len(allowed))
+	for _, o := range allowed {
+		set[strings.ToLower(strings.TrimRight(strings.TrimSpace(o), "/"))] = true
+	}
+	return func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return !production
+		}
+		origin = strings.ToLower(strings.TrimRight(origin, "/"))
+		if set[origin] {
+			return true
+		}
+		if !production {
+			if u, err := url.Parse(origin); err == nil {
+				h := u.Hostname()
+				return h == "localhost" || h == "127.0.0.1" || h == "::1"
+			}
+		}
+		return false
+	}
 }
 
 // NewHub создает новый Hub
@@ -105,21 +130,38 @@ func (h *Hub) Run() {
 			h.mu.Unlock()
 
 		case message := <-h.broadcast:
-			h.mu.RLock()
+			data := mustMarshal(message.Message)
+			h.mu.Lock()
 			// Отправляем сообщение только участникам этой пары (santa и giftee)
 			for client := range h.clients {
 				if client.groupID == message.GroupID &&
 					(client.memberID == message.SantaID || client.memberID == message.GifteeID) {
 					select {
-					case client.send <- mustMarshal(message.Message):
+					case client.send <- data:
 					default:
+						// Медленный клиент: отключаем (удаление и close под одним Lock)
 						close(client.send)
 						delete(h.clients, client)
 					}
 				}
 			}
-			h.mu.RUnlock()
+			h.mu.Unlock()
 		}
+	}
+}
+
+// sendTo non-blockingly queues data for a single client. Closing of client.send happens only
+// under h.mu.Lock together with removal from h.clients, so checking membership under RLock
+// guarantees the channel is open.
+func (h *Hub) sendTo(c *Client, data []byte) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if _, ok := h.clients[c]; !ok {
+		return
+	}
+	select {
+	case c.send <- data:
+	default:
 	}
 }
 
@@ -146,6 +188,13 @@ func (c *Client) readPump() {
 			break
 		}
 
+		if !c.limiter.Allow() {
+			if errData, _ := json.Marshal(map[string]string{"error": "Too many messages, slow down"}); errData != nil {
+				c.hub.sendTo(c, errData)
+			}
+			continue
+		}
+
 		// Парсим входящее сообщение
 		var incomingMsg struct {
 			Content string `json:"content"`
@@ -163,7 +212,7 @@ func (c *Client) readPump() {
 			// Отправляем ошибку клиенту
 			errorMsg := map[string]string{"error": "Invalid message: " + err.Error()}
 			if errData, _ := json.Marshal(errorMsg); errData != nil {
-				c.send <- errData
+				c.hub.sendTo(c, errData)
 			}
 			continue
 		}

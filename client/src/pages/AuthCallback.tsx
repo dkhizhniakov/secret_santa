@@ -1,8 +1,21 @@
+import { safeRedirect } from "../utils/safeRedirect";
 import React, { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Box, CircularProgress, Typography } from "@mui/material";
 import { useAuth } from "../context/AuthContext";
+
+const KNOWN_ERRORS = new Set([
+  "no_code",
+  "invalid_state",
+  "exchange_failed",
+  "userinfo_failed",
+  "db_error",
+  "telegram_failed",
+  "vk_failed",
+  "no_token",
+  "unknown",
+]);
 
 const AuthCallback: React.FC = () => {
   const navigate = useNavigate();
@@ -16,7 +29,7 @@ const AuthCallback: React.FC = () => {
     const redirect = searchParams.get("redirect");
 
     if (error) {
-      navigate(`/login?error=${error}`);
+      navigate(`/login?error=${encodeURIComponent(KNOWN_ERRORS.has(error) ? error : "unknown")}`);
       return;
     }
 
@@ -25,12 +38,8 @@ const AuthCallback: React.FC = () => {
       // Используем redirect из URL параметра или sessionStorage
       const redirectUrl =
         redirect || sessionStorage.getItem("redirectAfterLogin");
-      if (redirectUrl) {
-        sessionStorage.removeItem("redirectAfterLogin");
-        navigate(redirectUrl);
-      } else {
-        navigate("/");
-      }
+      sessionStorage.removeItem("redirectAfterLogin");
+      navigate(safeRedirect(redirectUrl));
     } else {
       navigate("/login?error=no_token");
     }
