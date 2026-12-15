@@ -1,12 +1,33 @@
 // Утилиты для работы со странами
-import * as CountryFlagIcons from "country-flag-icons/react/3x2";
+import { createElement, type CSSProperties, type ReactElement } from "react";
+import getUnicodeFlagIcon from "country-flag-icons/unicode";
 import i18n from "../i18n/config";
 
 /**
- * Получает React компонент флага страны
+ * Получает React компонент флага страны (unicode emoji, без тяжёлых SVG-компонентов)
  */
-export const getCountryFlagComponent = (countryCode: string) => {
-  return CountryFlagIcons[countryCode.toUpperCase() as keyof typeof CountryFlagIcons] || null;
+export const getCountryFlagComponent = (
+  countryCode: string
+): ((props: { style?: CSSProperties }) => ReactElement) | null => {
+  const code = countryCode?.toUpperCase();
+  if (!code || !/^[A-Z]{2}$/.test(code)) return null;
+  const emoji = getUnicodeFlagIcon(code);
+  return ({ style }) =>
+    createElement(
+      "span",
+      {
+        role: "img",
+        "aria-label": code,
+        style: {
+          display: "inline-block",
+          lineHeight: "16px",
+          fontSize: "16px",
+          textAlign: "center",
+          ...style,
+        },
+      },
+      emoji
+    );
 };
 
 /**

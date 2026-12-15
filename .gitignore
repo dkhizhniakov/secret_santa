@@ -12,6 +12,7 @@ server/tmp/
 .env
 .env.local
 .env.*.local
+.env.production
 
 # IDE
 .idea/
@@ -30,10 +31,11 @@ coverage/
 *.out
 
 # Terraform
+tfplan
+tfplan*
 *.tfstate
 *.tfstate.*
 .terraform/
-.terraform.lock.hcl
 *.tfvars
 !*.tfvars.example
 

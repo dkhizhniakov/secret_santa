@@ -39,6 +39,29 @@ type Config struct {
 
 	// Шифрование сообщений в БД (32 байта)
 	EncryptionKey []byte
+
+	// VK ID application (client_id) for token verification
+	VKClientID string
+}
+
+const (
+	devJWTSecret     = "dev-secret-change-in-production"
+	devEncryptionKey = "ZGV2LWVuY3J5cHRpb24ta2V5LTMyLWJ5dGVzLTAwMDA="
+	defaultVKClient  = "54396280"
+)
+
+// validateProduction aborts startup when insecure defaults are used in production.
+// It never prints secret values.
+func validateProduction(jwtSecret, encKeyRaw string) {
+	if jwtSecret == "" || jwtSecret == devJWTSecret {
+		log.Fatal("FATAL: JWT_SECRET must be set to a non-default value when ENV=production")
+	}
+	if len(jwtSecret) < 32 {
+		log.Fatal("FATAL: JWT_SECRET must be at least 32 bytes long when ENV=production")
+	}
+	if encKeyRaw == "" || encKeyRaw == devEncryptionKey {
+		log.Fatal("FATAL: ENCRYPTION_KEY must be set to a non-default value when ENV=production")
+	}
 }
 
 func Load() *Config {
@@ -57,16 +80,21 @@ func Load() *Config {
 		serverURL = "http://localhost:8080"
 	}
 
+	env := getEnv("ENV", "development")
+	if env == "production" {
+		validateProduction(os.Getenv("JWT_SECRET"), os.Getenv("ENCRYPTION_KEY"))
+	}
+
 	return &Config{
-		Env:         getEnv("ENV", "development"),
+		Env:         env,
 		Port:        getEnv("PORT", "8080"),
 		DBHost:      getEnv("DB_HOST", "localhost"),
 		DBPort:      getEnv("DB_PORT", "5432"),
 		DBUser:      getEnv("DB_USER", "postgres"),
 		DBPassword:  getEnv("DB_PASSWORD", "postgres"),
 		DBName:      getEnv("DB_NAME", "secret_santa"),
-		JWTSecret:   getEnv("JWT_SECRET", "dev-secret-change-in-production"),
-		CorsOrigins: strings.Split(corsOrigins, ","),
+		JWTSecret:   getEnv("JWT_SECRET", devJWTSecret),
+		CorsOrigins: splitOrigins(corsOrigins),
 		BaseURL:     baseURL,
 		ServerURL:   serverURL,
 
@@ -88,8 +116,21 @@ func Load() *Config {
 		S3Bucket:     os.Getenv("S3_BUCKET"),
 
 		// Шифрование (base64 строка, которая декодируется в 32 байта)
-		EncryptionKey: decodeEncryptionKey(getEnv("ENCRYPTION_KEY", "ZGV2LWVuY3J5cHRpb24ta2V5LTMyLWJ5dGVzISE=")),
+		VKClientID: getEnv("VK_CLIENT_ID", defaultVKClient),
+
+		EncryptionKey: decodeEncryptionKey(getEnv("ENCRYPTION_KEY", devEncryptionKey)),
 	}
+}
+
+func splitOrigins(s string) []string {
+	var out []string
+	for _, o := range strings.Split(s, ",") {
+		o = strings.TrimSpace(o)
+		if o != "" {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 func getEnv(key, defaultValue string) string {
@@ -103,7 +144,7 @@ func getEnv(key, defaultValue string) string {
 func decodeEncryptionKey(base64Key string) []byte {
 	key, err := base64.StdEncoding.DecodeString(base64Key)
 	if err != nil {
-		log.Printf("Warning: failed to decode encryption key from base64, using as-is: %v", err)
+		log.Printf("Warning: ENCRYPTION_KEY is not valid base64, using raw bytes")
 		// Если не base64, используем как есть (возможно это просто 32-символьная строка)
 		key = []byte(base64Key)
 	}

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useForm } from "react-hook-form";
@@ -26,7 +27,7 @@ import {
   MAX_WISHLIST_LENGTH,
 } from "../utils/validator";
 
-const getProfileSchema = (t: (key: string, params?: any) => string) =>
+const getProfileSchema = (t: TFunction) =>
   z.object({
     name: z
       .string()

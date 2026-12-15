@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"log"
-	"os"
+	"net/http"
+	"time"
 
 	"secret-santa/internal/config"
 	"secret-santa/internal/database"
@@ -13,6 +15,7 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	"gorm.io/gorm"
 )
 
 func main() {
@@ -54,12 +57,19 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	r := gin.Default()
+	r := gin.New()
+	r.MaxMultipartMemory = 1 << 20 // larger avatar parts spill to temp files instead of RAM
+	// Custom logger redacts token/code/state query params; Recovery keeps the process alive on panics
+	r.Use(middleware.Logger(), gin.Recovery())
 
 	// Trust only local proxies (не доверяем всем прокси)
 	if err := r.SetTrustedProxies([]string{"127.0.0.1", "::1"}); err != nil {
 		log.Fatal("Failed to set trusted proxies:", err)
 	}
+
+	// Security headers + global JSON body limit (uploads have their own limit)
+	r.Use(middleware.SecurityHeaders())
+	r.Use(middleware.MaxBody(1<<20, "/api/upload/"))
 
 	// CORS
 	r.Use(cors.New(cors.Config{
@@ -69,39 +79,37 @@ func main() {
 		AllowCredentials: true,
 	}))
 
-	// Health check
-	r.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok"})
-	})
-
-	// Debug routes endpoint (temporary)
-	r.GET("/debug/routes", func(c *gin.Context) {
-		routes := r.Routes()
-		c.JSON(200, gin.H{"routes": routes})
-	})
+	// Health check (with a cheap DB ping)
+	r.GET("/health", healthHandler(db))
+	r.GET("/api/health", healthHandler(db))
 
 	// Initialize handlers
 	h := handlers.New(db, cfg, s3Storage, hub)
 
 	// API routes
 	api := r.Group("/api")
+	api.Use(middleware.RateLimit(300, 100)) // generous global limit per client IP
+
+	authLimit := middleware.RateLimit(10, 20)  // auth/login/callback endpoints
+	joinLimit := middleware.RateLimit(20, 20)  // join by invite code
+	uploadLimit := middleware.RateLimit(10, 5) // avatar upload
 	{
 		// Auth routes (OAuth)
 		auth := api.Group("/auth")
 		{
 			// Google OAuth
-			auth.GET("/google", h.GoogleLogin)
-			auth.GET("/google/callback", h.GoogleCallback)
+			auth.GET("/google", authLimit, h.GoogleLogin)
+			auth.GET("/google/callback", authLimit, h.GoogleCallback)
 
 			// VK ID Login
-			auth.POST("/vk", h.VKLogin)
+			auth.POST("/vk", authLimit, h.VKLogin)
 
 			// Yandex OAuth
-			auth.GET("/yandex", h.YandexLogin)
-			auth.GET("/yandex/callback", h.YandexCallback)
+			auth.GET("/yandex", authLimit, h.YandexLogin)
+			auth.GET("/yandex/callback", authLimit, h.YandexCallback)
 
 			// Telegram Login
-			auth.POST("/telegram", h.TelegramLogin)
+			auth.POST("/telegram", authLimit, h.TelegramLogin)
 
 			// Current user
 			auth.GET("/me", middleware.Auth(cfg.JWTSecret), h.Me)
@@ -113,7 +121,7 @@ func main() {
 		protected.Use(middleware.Auth(cfg.JWTSecret))
 		{
 			// Upload
-			protected.POST("/upload/avatar", h.UploadAvatar)
+			protected.POST("/upload/avatar", uploadLimit, h.UploadAvatar)
 
 			// Profile
 			protected.GET("/profile", h.GetProfile)
@@ -124,7 +132,7 @@ func main() {
 			protected.POST("/raffles", h.CreateRaffle)
 			protected.GET("/raffles/:id", h.GetRaffle)
 			protected.DELETE("/raffles/:id", h.DeleteRaffle)
-			protected.POST("/raffles/:id/join", h.JoinRaffle)
+			protected.POST("/raffles/:id/join", joinLimit, h.JoinRaffle)
 			protected.POST("/raffles/:id/draw", h.DrawNames)
 			protected.GET("/raffles/:id/my-assignment", h.GetMyAssignment)
 			protected.DELETE("/raffles/:id/members/:memberId", h.RemoveMember)
@@ -150,13 +158,33 @@ func main() {
 	}
 
 	// Start server
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
-	log.Printf("Server starting on port %s", port)
-	if err := r.Run(":" + port); err != nil {
+	log.Printf("Server starting on port %s", cfg.Port)
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal("Failed to start server:", err)
+	}
+}
+
+// healthHandler reports 200 when the database answers a ping within 2 seconds, else 503.
+func healthHandler(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		sqlDB, err := db.DB()
+		if err == nil {
+			err = sqlDB.PingContext(ctx)
+		}
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	}
 }

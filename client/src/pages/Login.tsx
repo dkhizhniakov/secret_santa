@@ -1,3 +1,4 @@
+import { safeRedirect } from "../utils/safeRedirect";
 import { useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -10,7 +11,8 @@ import {
   Alert,
   CircularProgress,
 } from "@mui/material";
-import { CardGiftcard, Google } from "@mui/icons-material";
+import CardGiftcard from "@mui/icons-material/CardGiftcard";
+import Google from "@mui/icons-material/Google";
 import { useAuth } from "../context/AuthContext";
 import * as api from "../services/api";
 
@@ -70,7 +72,7 @@ const Login = () => {
         const redirectUrl = sessionStorage.getItem("redirectAfterLogin");
         if (redirectUrl) {
           sessionStorage.removeItem("redirectAfterLogin");
-          navigate(redirectUrl);
+          navigate(safeRedirect(redirectUrl));
         } else {
           navigate("/");
         }
@@ -116,7 +118,7 @@ const Login = () => {
         const redirectUrl = sessionStorage.getItem("redirectAfterLogin");
         if (redirectUrl) {
           sessionStorage.removeItem("redirectAfterLogin");
-          navigate(redirectUrl);
+          navigate(safeRedirect(redirectUrl));
         } else {
           navigate("/");
         }
@@ -226,7 +228,7 @@ const Login = () => {
       const redirectUrl = sessionStorage.getItem("redirectAfterLogin");
       if (redirectUrl) {
         sessionStorage.removeItem("redirectAfterLogin");
-        navigate(redirectUrl);
+        navigate(safeRedirect(redirectUrl));
       } else {
         navigate("/");
       }
@@ -236,7 +238,7 @@ const Login = () => {
   const handleGoogleLogin = () => {
     // Передаем redirect URL в query параметре для OAuth
     const redirectUrl = sessionStorage.getItem("redirectAfterLogin");
-    const stateParam = redirectUrl ? `?redirect=${encodeURIComponent(redirectUrl)}` : '';
+    const stateParam = redirectUrl && safeRedirect(redirectUrl) === redirectUrl ? `?redirect=${encodeURIComponent(redirectUrl)}` : '';
     window.location.href = `${API_URL}/auth/google${stateParam}`;
   };
 

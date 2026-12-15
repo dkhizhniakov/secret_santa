@@ -110,7 +110,7 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 
 	var req ProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
 
@@ -124,8 +124,8 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	// Обновляем имя пользователя, если передано
 	if req.Name != nil && *req.Name != "" {
 		sanitizedName := validator.SanitizeString(*req.Name)
-		if len(sanitizedName) > validator.MaxNameLength {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Name is too long"})
+		if err := validator.ValidateRequiredName("name", sanitizedName, validator.MaxNameLength); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: " + err.Error()})
 			return
 		}
 		user.Name = sanitizedName

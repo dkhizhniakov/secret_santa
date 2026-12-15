@@ -3,15 +3,19 @@ package handlers
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"math/big"
-	mathrand "math/rand"
+	"errors"
+	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"secret-santa/internal/models"
+	"secret-santa/internal/validator"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type CreateRaffleRequest struct {
@@ -133,31 +137,98 @@ func (h *Handler) GetRaffles(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+// avatarURLPrefix is the exact prefix of URLs returned by the upload endpoint
+// (see storage.S3Storage.UploadImage).
+func (h *Handler) avatarURLPrefix() string {
+	return "https://" + h.cfg.S3Bucket + ".s3." + h.cfg.AWSRegion + ".amazonaws.com/avatars/"
+}
+
+// isOwnAvatarURL accepts an empty URL or one pointing to an avatar stored in our bucket.
+func (h *Handler) isOwnAvatarURL(u string) bool {
+	if u == "" {
+		return true
+	}
+	if h.cfg.S3Bucket == "" || h.cfg.AWSRegion == "" {
+		return false
+	}
+	prefix := h.avatarURLPrefix()
+	if !strings.HasPrefix(u, prefix) {
+		return false
+	}
+	name := u[len(prefix):]
+	if name == "" || strings.Contains(name, "..") {
+		return false
+	}
+	for _, ch := range name {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_' || ch == '.') {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) CreateRaffle(c *gin.Context) {
 	userID := c.GetString("userID")
 	uid, _ := uuid.Parse(userID)
 
 	var req CreateRaffleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
 		return
 	}
 
-	// Generate invite code
-	inviteCode, _ := generateInviteCode()
+	req.Name = validator.SanitizeString(req.Name)
+	req.Description = validator.SanitizeString(req.Description)
+	req.Budget = validator.SanitizeString(req.Budget)
+	req.AvatarURL = validator.SanitizeString(req.AvatarURL)
+	req.EventDate = validator.SanitizeString(req.EventDate)
+
+	if err := validator.ValidateRequiredName("name", req.Name, validator.MaxRaffleNameLength); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: " + err.Error()})
+		return
+	}
+	if err := validator.ValidateMultiLine("description", req.Description, validator.MaxRaffleDescriptionLength); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: " + err.Error()})
+		return
+	}
+	if err := validator.ValidateSingleLine("budget", req.Budget, validator.MaxBudgetLength); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: " + err.Error()})
+		return
+	}
+	if err := validator.ValidateHTTPSURL("avatarUrl", req.AvatarURL); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: " + err.Error()})
+		return
+	}
+	if !h.isOwnAvatarURL(req.AvatarURL) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: avatarUrl must point to an uploaded avatar"})
+		return
+	}
 
 	// Parse event date if provided
 	var eventDate *time.Time
 	if req.EventDate != "" {
 		parsed, err := time.Parse("2006-01-02", req.EventDate)
-		if err == nil {
-			eventDate = &parsed
+		if err != nil {
+			t, err2 := time.Parse(time.RFC3339, req.EventDate)
+			if err2 != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: eventDate must be YYYY-MM-DD"})
+				return
+			}
+			parsed = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 		}
+		eventDate = &parsed
 	}
 
 	var avatarURL *string
 	if req.AvatarURL != "" {
 		avatarURL = &req.AvatarURL
+	}
+
+	inviteCode, err := generateInviteCode()
+	if err != nil {
+		log.Printf("CreateRaffle: invite code generation failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create group"})
+		return
 	}
 
 	group := models.Group{
@@ -170,17 +241,18 @@ func (h *Handler) CreateRaffle(c *gin.Context) {
 		OwnerID:     uid,
 	}
 
-	if err := h.DB.Create(&group).Error; err != nil {
+	// Group and its owner-member are created atomically
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&group).Error; err != nil {
+			return err
+		}
+		return tx.Create(&models.Member{GroupID: group.ID, UserID: uid}).Error
+	})
+	if err != nil {
+		log.Printf("CreateRaffle: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create group"})
 		return
 	}
-
-	// Add owner as member
-	member := models.Member{
-		GroupID: group.ID,
-		UserID:  uid,
-	}
-	h.DB.Create(&member)
 
 	// Reload with members
 	h.DB.Preload("Members").Preload("Members.User").First(&group, group.ID)
@@ -222,32 +294,79 @@ func (h *Handler) GetRaffle(c *gin.Context) {
 	c.JSON(http.StatusOK, h.raffleToResponse(group, uid))
 }
 
+// apiError is returned from transaction closures to carry an HTTP response.
+type apiError struct {
+	code int
+	msg  string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func respondTxError(c *gin.Context, op string, err error) {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		c.JSON(ae.code, gin.H{"error": ae.msg})
+		return
+	}
+	log.Printf("%s: %v", op, err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+}
+
+// lockGroup loads the group row with SELECT ... FOR UPDATE inside tx.
+func lockGroup(tx *gorm.DB, gid uuid.UUID) (models.Group, error) {
+	var group models.Group
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", gid).First(&group).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return group, &apiError{http.StatusNotFound, "Group not found"}
+	}
+	return group, err
+}
+
 func (h *Handler) DeleteRaffle(c *gin.Context) {
 	userID := c.GetString("userID")
 	uid, _ := uuid.Parse(userID)
 
-	groupID := c.Param("id")
-	gid, err := uuid.Parse(groupID)
+	gid, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid group ID"})
 		return
 	}
 
-	var group models.Group
-	if err := h.DB.First(&group, gid).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Group not found"})
+	err = h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		group, err := lockGroup(tx, gid)
+		if err != nil {
+			return err
+		}
+		if group.OwnerID != uid {
+			return &apiError{http.StatusForbidden, "Only owner can delete the group"}
+		}
+
+		// FK order: messages, exclusions (-> members), assignments, members, group
+		if err := tx.Where("group_id = ?", gid).Delete(&models.Message{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("group_id = ?", gid).Delete(&models.Exclusion{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("group_id = ?", gid).Delete(&models.Assignment{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("group_id = ?", gid).Delete(&models.Member{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ?", gid).Delete(&models.Group{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return &apiError{http.StatusNotFound, "Group not found"}
+		}
+		return nil
+	})
+	if err != nil {
+		respondTxError(c, "DeleteRaffle", err)
 		return
 	}
-
-	if group.OwnerID != uid {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Only owner can delete the group"})
-		return
-	}
-
-	// Delete assignments, members, then group
-	h.DB.Where("group_id = ?", gid).Delete(&models.Assignment{})
-	h.DB.Where("group_id = ?", gid).Delete(&models.Member{})
-	h.DB.Delete(&group)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Group deleted"})
 }
@@ -256,57 +375,48 @@ func (h *Handler) RemoveMember(c *gin.Context) {
 	userID := c.GetString("userID")
 	uid, _ := uuid.Parse(userID)
 
-	groupID := c.Param("id")
-	gid, err := uuid.Parse(groupID)
+	gid, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid group ID"})
 		return
 	}
-
-	memberID := c.Param("memberId")
-	mid, err := uuid.Parse(memberID)
+	mid, err := uuid.Parse(c.Param("memberId"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid member ID"})
 		return
 	}
 
-	var group models.Group
-	if err := h.DB.First(&group, gid).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Group not found"})
-		return
-	}
+	err = h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		group, err := lockGroup(tx, gid)
+		if err != nil {
+			return err
+		}
+		if group.OwnerID != uid {
+			return &apiError{http.StatusForbidden, "Only owner can remove members"}
+		}
+		if group.IsDrawn {
+			return &apiError{http.StatusBadRequest, "Cannot remove members after draw"}
+		}
 
-	// Only owner can remove members
-	if group.OwnerID != uid {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Only owner can remove members"})
-		return
-	}
+		var member models.Member
+		if err := tx.Where("id = ? AND group_id = ?", mid, gid).First(&member).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return &apiError{http.StatusNotFound, "Member not found"}
+			}
+			return err
+		}
+		if member.UserID == group.OwnerID {
+			return &apiError{http.StatusBadRequest, "Cannot remove the owner"}
+		}
 
-	// Cannot remove members after draw
-	if group.IsDrawn {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot remove members after draw"})
-		return
-	}
-
-	// Find the member
-	var member models.Member
-	if err := h.DB.Where("id = ? AND group_id = ?", mid, gid).First(&member).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Member not found"})
-		return
-	}
-
-	// Cannot remove the owner
-	if member.UserID == group.OwnerID {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot remove the owner"})
-		return
-	}
-
-	// Delete all exclusions related to this member
-	h.DB.Where("group_id = ? AND (participant_a = ? OR participant_b = ?)", gid, mid, mid).Delete(&models.Exclusion{})
-
-	// Delete the member
-	if err := h.DB.Delete(&member).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to remove member"})
+		if err := tx.Where("group_id = ? AND (participant_a = ? OR participant_b = ?)", gid, mid, mid).
+			Delete(&models.Exclusion{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&member).Error
+	})
+	if err != nil {
+		respondTxError(c, "RemoveMember", err)
 		return
 	}
 
@@ -317,165 +427,199 @@ func (h *Handler) JoinRaffle(c *gin.Context) {
 	userID := c.GetString("userID")
 	uid, _ := uuid.Parse(userID)
 
-	groupID := c.Param("id")
-
-	// Try to find by ID or invite code
-	var group models.Group
-	if gid, err := uuid.Parse(groupID); err == nil {
-		h.DB.First(&group, gid)
+	idOrCode := c.Param("id")
+	if len(idOrCode) > 64 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Group not found"})
+		return
 	}
 
-	if group.ID == uuid.Nil {
-		if err := h.DB.Where("invite_code = ?", groupID).First(&group).Error; err != nil {
+	// Try to find by ID or invite code (old 8-char and new codes both work)
+	db := h.DB.WithContext(c.Request.Context())
+	var found models.Group
+	if gid, err := uuid.Parse(idOrCode); err == nil {
+		db.Select("id").First(&found, "id = ?", gid)
+	}
+	if found.ID == uuid.Nil {
+		if err := db.Select("id").Where("invite_code = ?", idOrCode).First(&found).Error; err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Group not found"})
 			return
 		}
 	}
 
-	if group.IsDrawn {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot join, names already drawn"})
-		return
-	}
+	var group models.Group
+	err := db.Transaction(func(tx *gorm.DB) error {
+		// Serialise concurrent joins on the group row
+		g, err := lockGroup(tx, found.ID)
+		if err != nil {
+			return err
+		}
+		group = g
 
-	// Check if already member
-	var existingMember models.Member
-	if err := h.DB.Where("group_id = ? AND user_id = ?", group.ID, uid).First(&existingMember).Error; err == nil {
+		if group.IsDrawn {
+			return &apiError{http.StatusBadRequest, "Cannot join, names already drawn"}
+		}
+
+		var count int64
+		if err := tx.Model(&models.Member{}).Where("group_id = ? AND user_id = ?", group.ID, uid).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return errAlreadyMember
+		}
+
+		// Копируем профиль из UserProfile (если есть)
+		member := models.Member{GroupID: group.ID, UserID: uid}
+		var userProfile models.UserProfile
+		if err := tx.Where("user_id = ?", uid).First(&userProfile).Error; err == nil {
+			member.Phone = userProfile.Phone
+			member.About = userProfile.About
+			member.AddressLine1 = userProfile.AddressLine1
+			member.AddressLine2 = userProfile.AddressLine2
+			member.City = userProfile.City
+			member.Region = userProfile.Region
+			member.PostalCode = userProfile.PostalCode
+			member.Country = userProfile.Country
+			member.AddressLine1En = userProfile.AddressLine1En
+			member.AddressLine2En = userProfile.AddressLine2En
+			member.CityEn = userProfile.CityEn
+			member.RegionEn = userProfile.RegionEn
+			member.Wishlist = userProfile.Wishlist
+			member.AntiWishlist = userProfile.AntiWishlist
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.Create(&member).Error
+	})
+	if errors.Is(err, errAlreadyMember) {
 		c.JSON(http.StatusConflict, gin.H{
 			"error":     "You are already a member",
 			"raffle_id": group.ID.String(),
 		})
 		return
 	}
-
-	// Копируем профиль из UserProfile (если есть)
-	var userProfile models.UserProfile
-	member := models.Member{
-		GroupID: group.ID,
-		UserID:  uid,
-	}
-
-	if err := h.DB.Where("user_id = ?", uid).First(&userProfile).Error; err == nil {
-		// Копируем профиль в member
-		member.Phone = userProfile.Phone
-		member.About = userProfile.About
-		member.AddressLine1 = userProfile.AddressLine1
-		member.AddressLine2 = userProfile.AddressLine2
-		member.City = userProfile.City
-		member.Region = userProfile.Region
-		member.PostalCode = userProfile.PostalCode
-		member.Country = userProfile.Country
-		member.AddressLine1En = userProfile.AddressLine1En
-		member.AddressLine2En = userProfile.AddressLine2En
-		member.CityEn = userProfile.CityEn
-		member.RegionEn = userProfile.RegionEn
-		member.Wishlist = userProfile.Wishlist
-		member.AntiWishlist = userProfile.AntiWishlist
-	}
-
-	if err := h.DB.Create(&member).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to join group"})
+	if err != nil {
+		respondTxError(c, "JoinRaffle", err)
 		return
 	}
 
 	// Reload group with members
-	h.DB.Preload("Members").Preload("Members.User").First(&group, group.ID)
+	db.Preload("Members").Preload("Members.User").First(&group, group.ID)
 
 	c.JSON(http.StatusOK, h.raffleToResponse(group, uid))
 }
+
+var errAlreadyMember = errors.New("already a member")
 
 func (h *Handler) DrawNames(c *gin.Context) {
 	userID := c.GetString("userID")
 	uid, _ := uuid.Parse(userID)
 
-	groupID := c.Param("id")
-	gid, err := uuid.Parse(groupID)
+	gid, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid group ID"})
 		return
 	}
 
+	err = h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		group, err := lockGroup(tx, gid)
+		if err != nil {
+			return err
+		}
+		if group.OwnerID != uid {
+			return &apiError{http.StatusForbidden, "Only owner can draw names"}
+		}
+		// Re-checked under the row lock: a concurrent draw has already committed
+		if group.IsDrawn {
+			return &apiError{http.StatusBadRequest, "Names already drawn"}
+		}
+
+		var members []models.Member
+		if err := tx.Where("group_id = ?", gid).Find(&members).Error; err != nil {
+			return err
+		}
+		if len(members) < 3 {
+			return &apiError{http.StatusBadRequest, "Need at least 3 members to draw"}
+		}
+		for _, m := range members {
+			if !isProfileFilled(m) {
+				return &apiError{http.StatusBadRequest, "All participants must fill their profiles before drawing"}
+			}
+		}
+
+		var exclusions []models.Exclusion
+		if err := tx.Where("group_id = ?", gid).Find(&exclusions).Error; err != nil {
+			return err
+		}
+
+		// Build exclusion map (bidirectional)
+		exclusionMap := make(map[uuid.UUID]map[uuid.UUID]bool)
+		for _, excl := range exclusions {
+			if exclusionMap[excl.ParticipantA] == nil {
+				exclusionMap[excl.ParticipantA] = make(map[uuid.UUID]bool)
+			}
+			if exclusionMap[excl.ParticipantB] == nil {
+				exclusionMap[excl.ParticipantB] = make(map[uuid.UUID]bool)
+			}
+			exclusionMap[excl.ParticipantA][excl.ParticipantB] = true
+			exclusionMap[excl.ParticipantB][excl.ParticipantA] = true
+		}
+
+		memberIDs := make([]uuid.UUID, len(members))
+		memberByID := make(map[uuid.UUID]models.Member, len(members))
+		for i, m := range members {
+			memberIDs[i] = m.ID
+			memberByID[m.ID] = m
+		}
+
+		assignments := derangementWithExclusions(memberIDs, exclusionMap)
+		if assignments == nil {
+			return &apiError{http.StatusBadRequest, "Cannot find valid assignment with current exclusions. Try removing some exclusions."}
+		}
+
+		// Clear any stale assignment rows so both representations stay consistent
+		if err := tx.Where("group_id = ?", gid).Delete(&models.Assignment{}).Error; err != nil {
+			return err
+		}
+
+		// Batched writes: one UPDATE ... FROM (VALUES ...) for members, one batched INSERT for the
+		// Assignment table (GetMyAssignment reads it).
+		rows := make([]models.Assignment, 0, len(assignments))
+		args := make([]interface{}, 0, len(assignments)*2)
+		placeholders := make([]string, 0, len(assignments))
+		for giverID, gifteeID := range assignments {
+			rows = append(rows, models.Assignment{
+				GroupID:    gid,
+				GiverID:    memberByID[giverID].UserID,
+				ReceiverID: memberByID[gifteeID].UserID,
+			})
+			placeholders = append(placeholders, "(?::uuid, ?::uuid)")
+			args = append(args, giverID.String(), gifteeID.String())
+		}
+		args = append(args, gid.String())
+		if err := tx.Exec(
+			"UPDATE members SET giftee_id = v.giftee_id, updated_at = NOW() FROM (VALUES "+strings.Join(placeholders, ", ")+
+				") AS v(id, giftee_id) WHERE members.id = v.id AND members.group_id = ?::uuid",
+			args...,
+		).Error; err != nil {
+			return err
+		}
+		if err := tx.CreateInBatches(&rows, 100).Error; err != nil {
+			return err
+		}
+
+		return tx.Model(&models.Group{}).Where("id = ?", gid).Update("is_drawn", true).Error
+	})
+	if err != nil {
+		respondTxError(c, "DrawNames", err)
+		return
+	}
+
 	var group models.Group
-	if err := h.DB.Preload("Members").First(&group, gid).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Group not found"})
+	if err := h.DB.Preload("Members").Preload("Members.User").First(&group, gid).Error; err != nil {
+		log.Printf("DrawNames reload: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 		return
 	}
-
-	if group.OwnerID != uid {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Only owner can draw names"})
-		return
-	}
-
-	if group.IsDrawn {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Names already drawn"})
-		return
-	}
-
-	if len(group.Members) < 3 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Need at least 3 members to draw"})
-		return
-	}
-
-	// Check if all members have filled profiles
-	for _, m := range group.Members {
-		if !isProfileFilled(m) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "All participants must fill their profiles before drawing"})
-			return
-		}
-	}
-
-	// Load exclusions for this raffle
-	var exclusions []models.Exclusion
-	h.DB.Where("group_id = ?", gid).Find(&exclusions)
-
-	// Build exclusion map (bidirectional)
-	exclusionMap := make(map[uuid.UUID]map[uuid.UUID]bool)
-	for _, excl := range exclusions {
-		if exclusionMap[excl.ParticipantA] == nil {
-			exclusionMap[excl.ParticipantA] = make(map[uuid.UUID]bool)
-		}
-		if exclusionMap[excl.ParticipantB] == nil {
-			exclusionMap[excl.ParticipantB] = make(map[uuid.UUID]bool)
-		}
-		// Bidirectional exclusion
-		exclusionMap[excl.ParticipantA][excl.ParticipantB] = true
-		exclusionMap[excl.ParticipantB][excl.ParticipantA] = true
-	}
-
-	// Perform draw (derangement - no one gets themselves or excluded pairs)
-	memberIDs := make([]uuid.UUID, len(group.Members))
-	memberMap := make(map[uuid.UUID]*models.Member)
-	for i, m := range group.Members {
-		memberIDs[i] = m.ID
-		memberMap[m.ID] = &group.Members[i]
-	}
-
-	assignments := derangementWithExclusions(memberIDs, exclusionMap)
-	if assignments == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot find valid assignment with current exclusions. Try removing some exclusions."})
-		return
-	}
-
-	// Save assignments to members
-	for giverMemberID, gifteeMemberID := range assignments {
-		giver := memberMap[giverMemberID]
-		giver.GifteeID = &gifteeMemberID
-		h.DB.Save(giver)
-
-		// Also save to Assignment table for backward compatibility
-		assignment := models.Assignment{
-			GroupID:    gid,
-			GiverID:    giver.UserID,
-			ReceiverID: memberMap[gifteeMemberID].UserID,
-		}
-		h.DB.Create(&assignment)
-	}
-
-	// Mark as drawn
-	group.IsDrawn = true
-	h.DB.Save(&group)
-
-	// Reload with members
-	h.DB.Preload("Members").Preload("Members.User").First(&group, gid)
 
 	c.JSON(http.StatusOK, h.raffleToResponse(group, uid))
 }
@@ -600,7 +744,29 @@ func (h *Handler) UpdateMyProfile(c *gin.Context) {
 
 	var req ParticipantProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	// Валидация и нормализация
+	pdata := make(map[string]string)
+	fields := map[string]**string{
+		"phone": &req.Phone, "about": &req.About,
+		"address_line1": &req.AddressLine1, "address_line2": &req.AddressLine2,
+		"city": &req.City, "region": &req.Region, "postal_code": &req.PostalCode, "country": &req.Country,
+		"address_line1_en": &req.AddressLine1En, "address_line2_en": &req.AddressLine2En,
+		"city_en": &req.CityEn, "region_en": &req.RegionEn,
+		"wishlist": &req.Wishlist, "anti_wishlist": &req.AntiWishlist,
+	}
+	for k, pp := range fields {
+		if *pp != nil {
+			clean := validator.SanitizeString(**pp)
+			*pp = &clean
+			pdata[k] = clean
+		}
+	}
+	if err := validator.ValidateProfileData(pdata); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed: " + err.Error()})
 		return
 	}
 
@@ -701,100 +867,12 @@ func (h *Handler) GetMyGiftee(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+// generateInviteCode returns a 96-bit random code (24 hex chars). Older 8-hex codes
+// remain valid since join does a plain lookup by invite_code.
 func generateInviteCode() (string, error) {
-	bytes := make([]byte, 4)
-	if _, err := rand.Read(bytes); err != nil {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(bytes), nil
-}
-
-// derangement creates a random derangement (permutation where no element appears in its original position)
-// derangementWithExclusions - creates a derangement considering exclusions
-// Returns nil if no valid assignment exists
-func derangementWithExclusions(ids []uuid.UUID, exclusions map[uuid.UUID]map[uuid.UUID]bool) map[uuid.UUID]uuid.UUID {
-	n := len(ids)
-	result := make(map[uuid.UUID]uuid.UUID)
-	maxAttempts := 10000 // Prevent infinite loop
-
-	// Fisher-Yates with rejection for derangement with exclusions
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		shuffled := make([]uuid.UUID, n)
-		copy(shuffled, ids)
-
-		// Shuffle
-		r := mathrand.New(mathrand.NewSource(time.Now().UnixNano() + cryptoRandInt64()))
-		for i := n - 1; i > 0; i-- {
-			j := r.Intn(i + 1)
-			shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
-		}
-
-		// Check if it's a valid derangement with exclusions
-		isValid := true
-		for i := 0; i < n; i++ {
-			giver := ids[i]
-			receiver := shuffled[i]
-
-			// Cannot give to self
-			if giver == receiver {
-				isValid = false
-				break
-			}
-
-			// Cannot give to excluded participant
-			if exclusions[giver] != nil && exclusions[giver][receiver] {
-				isValid = false
-				break
-			}
-		}
-
-		if isValid {
-			for i := 0; i < n; i++ {
-				result[ids[i]] = shuffled[i]
-			}
-			return result
-		}
-	}
-
-	// No valid assignment found after max attempts
-	return nil
-}
-
-func derangement(ids []uuid.UUID) map[uuid.UUID]uuid.UUID {
-	n := len(ids)
-	result := make(map[uuid.UUID]uuid.UUID)
-
-	// Fisher-Yates with rejection for derangement
-	for {
-		shuffled := make([]uuid.UUID, n)
-		copy(shuffled, ids)
-
-		// Shuffle
-		r := mathrand.New(mathrand.NewSource(time.Now().UnixNano() + cryptoRandInt64()))
-		for i := n - 1; i > 0; i-- {
-			j := r.Intn(i + 1)
-			shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
-		}
-
-		// Check if it's a derangement
-		isDerangement := true
-		for i := 0; i < n; i++ {
-			if ids[i] == shuffled[i] {
-				isDerangement = false
-				break
-			}
-		}
-
-		if isDerangement {
-			for i := 0; i < n; i++ {
-				result[ids[i]] = shuffled[i]
-			}
-			return result
-		}
-	}
-}
-
-func cryptoRandInt64() int64 {
-	n, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
-	return n.Int64()
+	return hex.EncodeToString(b), nil
 }

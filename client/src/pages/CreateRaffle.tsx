@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -17,13 +18,15 @@ import {
   Avatar,
   IconButton,
 } from "@mui/material";
-import { ArrowBack, PhotoCamera, Delete } from "@mui/icons-material";
+import ArrowBack from "@mui/icons-material/ArrowBack";
+import PhotoCamera from "@mui/icons-material/PhotoCamera";
+import Delete from "@mui/icons-material/Delete";
 import * as api from "../services/api";
 import { ParticipantProfileDialog } from "../components/ParticipantProfileDialog";
 import { ParticipantProfile } from "../types";
 
 // Schema validation
-const getCreateRaffleSchema = (t: (key: string, params?: any) => string) =>
+const getCreateRaffleSchema = (t: TFunction) =>
   z
     .object({
       name: z

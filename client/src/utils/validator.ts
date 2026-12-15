@@ -28,6 +28,7 @@ export const containsDangerousContent = (value: string): boolean => {
  * Очищает строку от null bytes и лишних пробелов
  */
 export const sanitizeString = (value: string): string => {
+  // eslint-disable-next-line no-control-regex
   return value.replace(/\x00/g, "").trim();
 };
 
@@ -114,7 +115,7 @@ export const validatePostalCode = (code: string): string | null => {
   }
 
   // Разрешаем цифры, буквы, пробелы, дефисы
-  if (!/^[\w\s\-]+$/.test(sanitized)) {
+  if (!/^[\w\s-]+$/.test(sanitized)) {
     return "Postal code contains invalid characters";
   }
 

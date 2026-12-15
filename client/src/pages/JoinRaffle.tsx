@@ -11,7 +11,7 @@ import {
   Alert,
   Button,
 } from "@mui/material";
-import { Home } from "@mui/icons-material";
+import Home from "@mui/icons-material/Home";
 import * as api from "../services/api";
 
 const JoinRaffle = () => {

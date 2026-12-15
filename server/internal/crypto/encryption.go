@@ -7,12 +7,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
-	"log"
 )
 
 // Encrypt шифрует текст с помощью AES-256-GCM
 func Encrypt(plaintext string, key []byte) (string, error) {
-	log.Println("Encrypting message:", string(key),len(key))
 	if len(key) != 32 {
 		return "", errors.New("encryption key must be 32 bytes for AES-256")
 	}

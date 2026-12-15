@@ -12,13 +12,11 @@ import {
   Skeleton,
   Divider,
 } from "@mui/material";
-import {
-  ArrowBack,
-  Phone,
-  LocationOn,
-  CardGiftcard,
-  Block,
-} from "@mui/icons-material";
+import ArrowBack from "@mui/icons-material/ArrowBack";
+import Phone from "@mui/icons-material/Phone";
+import LocationOn from "@mui/icons-material/LocationOn";
+import CardGiftcard from "@mui/icons-material/CardGiftcard";
+import Block from "@mui/icons-material/Block";
 import * as api from "../services/api";
 import { AnonymousChat } from "../components/AnonymousChat";
 import { getCountryFlagComponent, getCountryNativeName, getCountryEnglishName } from "../utils/countries";

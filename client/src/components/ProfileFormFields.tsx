@@ -14,7 +14,6 @@ import {
   MuiTelInputInfo,
 } from "mui-tel-input";
 import { getCountries } from "libphonenumber-js";
-import * as CountryFlagIcons from "country-flag-icons/react/3x2";
 import transliterate from "@sindresorhus/transliterate";
 import { getCountryFlagComponent } from "../utils/countries";
 
@@ -190,7 +189,7 @@ export const ProfileFormFields = ({
             preferredCountries={["ES", "RU", "AM"]}
             langOfCountryName={i18n.language}
             getFlagElement={(countryCode) => {
-              const FlagComponent = (CountryFlagIcons as any)[countryCode];
+              const FlagComponent = getCountryFlagComponent(countryCode);
               return FlagComponent ? (
                 <FlagComponent
                   style={{ width: "24px", height: "16px", borderRadius: "2px" }}
@@ -299,6 +298,7 @@ export const ProfileFormFields = ({
             value={SORTED_COUNTRIES.find((c) => c.code === field.value) || null}
             onChange={(_, newValue) => field.onChange(newValue?.code || "")}
             renderOption={(props, option) => {
+              // eslint-disable-next-line @typescript-eslint/no-unused-vars
               const { key, ...otherProps } = props as any;
               return (
                 <li {...otherProps} key={option.code}>

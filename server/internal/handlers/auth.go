@@ -86,6 +86,34 @@ type TelegramAuthData struct {
 	Hash      string `json:"hash"`
 }
 
+const (
+	providerTimeout = 10 * time.Second
+	maxProviderBody = 1 << 20
+)
+
+// sanitizeRedirect allows only same-site relative paths ("/foo?x=y"). Anything else
+// (absolute URLs, "//host", "/\\host", control characters, "|" which separates the OAuth state parts) falls back to "/".
+func sanitizeRedirect(r string) string {
+	if r == "" {
+		return ""
+	}
+	if len(r) > 1024 || r[0] != '/' {
+		return "/"
+	}
+	if len(r) > 1 && (r[1] == '/' || r[1] == '\\') {
+		return "/"
+	}
+	for _, ch := range r {
+		if ch < 0x20 || ch == 0x7f || ch == '\\' || ch == '|' {
+			return "/"
+		}
+	}
+	if u, err := url.Parse(r); err != nil || u.Scheme != "" || u.Host != "" {
+		return "/"
+	}
+	return r
+}
+
 // ==================== Google OAuth ====================
 
 func (h *Handler) getGoogleOAuthConfig() *oauth2.Config {
@@ -105,7 +133,7 @@ func (h *Handler) GoogleLogin(c *gin.Context) {
 	config := h.getGoogleOAuthConfig()
 
 	// Получаем redirect URL из query параметра
-	redirectAfterLogin := c.Query("redirect")
+	redirectAfterLogin := sanitizeRedirect(c.Query("redirect"))
 
 	// Генерируем state для защиты от CSRF (включаем redirect URL если есть)
 	state := uuid.New().String()
@@ -147,7 +175,7 @@ func (h *Handler) GoogleCallback(c *gin.Context) {
 	stateUUID := stateParts[0]
 	var redirectAfterLogin string
 	if len(stateParts) > 1 {
-		redirectAfterLogin = stateParts[1]
+		redirectAfterLogin = sanitizeRedirect(stateParts[1])
 	}
 
 	// Проверяем что UUID совпадает
@@ -168,14 +196,16 @@ func (h *Handler) GoogleCallback(c *gin.Context) {
 	}
 
 	// Обмениваем code на token
-	token, err := config.Exchange(context.Background(), code)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), providerTimeout)
+	defer cancel()
+	token, err := config.Exchange(ctx, code)
 	if err != nil {
 		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=exchange_failed")
 		return
 	}
 
 	// Получаем информацию о пользователе
-	client := config.Client(context.Background(), token)
+	client := config.Client(ctx, token)
 	resp, err := client.Get("https://www.googleapis.com/oauth2/v2/userinfo")
 	if err != nil {
 		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=userinfo_failed")
@@ -183,9 +213,14 @@ func (h *Handler) GoogleCallback(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=userinfo_failed")
+		return
+	}
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderBody))
 	var googleUser GoogleUserInfo
-	if err := json.Unmarshal(body, &googleUser); err != nil {
+	if err := json.Unmarshal(body, &googleUser); err != nil || googleUser.ID == "" {
 		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=parse_failed")
 		return
 	}
@@ -252,14 +287,18 @@ func (h *Handler) VKLogin(c *gin.Context) {
 
 	// Получаем информацию о пользователе через VK ID API
 	// По документации: токен передается в теле POST запроса, не в заголовке!
-	client := &http.Client{}
+	if req.Token == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request data"})
+		return
+	}
+	client := &http.Client{Timeout: providerTimeout}
 
 	// Формируем данные для POST запроса с URL-encoding
 	formData := url.Values{}
-	formData.Set("client_id", "54396280")
+	formData.Set("client_id", h.cfg.VKClientID)
 	formData.Set("access_token", req.Token)
 
-	vkReq, err := http.NewRequest("POST", "https://id.vk.ru/oauth2/user_info", strings.NewReader(formData.Encode()))
+	vkReq, err := http.NewRequestWithContext(c.Request.Context(), "POST", "https://id.vk.ru/oauth2/user_info", strings.NewReader(formData.Encode()))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create request"})
 		return
@@ -275,14 +314,16 @@ func (h *Handler) VKLogin(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid VK token"})
+		return
+	}
 
-	// Логируем ответ от VK для отладки
-	fmt.Printf("VK ID API response: %s\n", string(body))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderBody))
 
 	var vkUser VKIDUserInfo
 	if err := json.Unmarshal(body, &vkUser); err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid VK token", "details": string(body)})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid VK token"})
 		return
 	}
 
@@ -390,7 +431,7 @@ func (h *Handler) YandexLogin(c *gin.Context) {
 	config := h.getYandexOAuthConfig()
 
 	// Получаем redirect URL из query параметра
-	redirectAfterLogin := c.Query("redirect")
+	redirectAfterLogin := sanitizeRedirect(c.Query("redirect"))
 
 	// Генерируем state для защиты от CSRF (включаем redirect URL если есть)
 	state := uuid.New().String()
@@ -432,7 +473,7 @@ func (h *Handler) YandexCallback(c *gin.Context) {
 	stateUUID := stateParts[0]
 	var redirectAfterLogin string
 	if len(stateParts) > 1 {
-		redirectAfterLogin = stateParts[1]
+		redirectAfterLogin = sanitizeRedirect(stateParts[1])
 	}
 
 	// Проверяем что UUID совпадает
@@ -453,14 +494,16 @@ func (h *Handler) YandexCallback(c *gin.Context) {
 	}
 
 	// Обмениваем code на token
-	token, err := config.Exchange(context.Background(), code)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), providerTimeout)
+	defer cancel()
+	token, err := config.Exchange(ctx, code)
 	if err != nil {
 		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=exchange_failed")
 		return
 	}
 
 	// Получаем информацию о пользователе
-	client := config.Client(context.Background(), token)
+	client := config.Client(ctx, token)
 	resp, err := client.Get("https://login.yandex.ru/info?format=json")
 	if err != nil {
 		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=userinfo_failed")
@@ -468,9 +511,14 @@ func (h *Handler) YandexCallback(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=userinfo_failed")
+		return
+	}
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderBody))
 	var yandexUser YandexUserInfo
-	if err := json.Unmarshal(body, &yandexUser); err != nil {
+	if err := json.Unmarshal(body, &yandexUser); err != nil || yandexUser.ID == "" {
 		c.Redirect(http.StatusTemporaryRedirect, h.cfg.BaseURL+"/login?error=parse_failed")
 		return
 	}
@@ -547,8 +595,9 @@ func (h *Handler) TelegramLogin(c *gin.Context) {
 		return
 	}
 
-	// Проверяем что данные не устарели (не старше 24 часов)
-	if time.Now().Unix()-data.AuthDate > 86400 {
+	// Данные не должны быть старше 10 минут и не из будущего (допуск 60 секунд)
+	age := time.Now().Unix() - data.AuthDate
+	if age > 600 || age < -60 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Auth data expired"})
 		return
 	}
@@ -615,9 +664,13 @@ func (h *Handler) verifyTelegramAuth(data TelegramAuthData) bool {
 	secretKey := sha256.Sum256([]byte(h.cfg.TelegramBotToken))
 	mac := hmac.New(sha256.New, secretKey[:])
 	mac.Write([]byte(dataCheckString))
-	expectedHash := hex.EncodeToString(mac.Sum(nil))
+	expected := mac.Sum(nil)
 
-	return expectedHash == data.Hash
+	got, err := hex.DecodeString(data.Hash)
+	if err != nil {
+		return false
+	}
+	return hmac.Equal(expected, got)
 }
 
 func (h *Handler) findOrCreateTelegramUser(data TelegramAuthData) (*models.User, error) {

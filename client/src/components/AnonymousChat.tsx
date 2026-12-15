@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+import { buildWsUrl } from "../utils/wsUrl";
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Box,
@@ -34,7 +36,7 @@ import * as api from "../services/api";
 import { ChatMessage } from "../services/api";
 import { containsDangerousContent, MAX_MESSAGE_LENGTH } from "../utils/validator";
 
-const getMessageSchema = (t: (key: string, params?: any) => string) =>
+const getMessageSchema = (t: TFunction) =>
   z.object({
     message: z
       .string()
@@ -77,6 +79,7 @@ export const AnonymousChat = ({ raffleId, memberId }: AnonymousChatProps) => {
   const [unreadSanta, setUnreadSanta] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const connectWebSocketRef = useRef<(() => void) | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const lastMessageIdRef = useRef<string | null>(null);
@@ -163,25 +166,12 @@ export const AnonymousChat = ({ raffleId, memberId }: AnonymousChatProps) => {
       return;
     }
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const apiUrl = import.meta.env.VITE_API_URL || "";
-
-    // Определяем базовый URL для WebSocket
-    let wsBaseUrl: string;
-    if (apiUrl.startsWith("http")) {
-      // Если VITE_API_URL - полный URL (http://localhost:8080/api)
-      wsBaseUrl = apiUrl.replace(/^https?:\/\//, "");
-    } else if (apiUrl.startsWith("/")) {
-      // Если VITE_API_URL - относительный путь (/api)
-      wsBaseUrl = window.location.host + apiUrl;
-    } else {
-      // По умолчанию - текущий хост
-      wsBaseUrl = window.location.host + "/api";
-    }
-
-    const wsUrl = `${protocol}//${wsBaseUrl}/raffles/${raffleId}/chat/ws?token=${encodeURIComponent(
+    const wsUrl = buildWsUrl(
+      import.meta.env.VITE_API_URL,
+      window.location,
+      raffleId,
       token
-    )}`;
+    );
 
     const ws = new WebSocket(wsUrl);
 
@@ -245,12 +235,17 @@ export const AnonymousChat = ({ raffleId, memberId }: AnonymousChatProps) => {
       // Переподключение через 3 секунды
       reconnectTimeoutRef.current = setTimeout(() => {
         console.log("Reconnecting...");
-        connectWebSocket();
+        connectWebSocketRef.current?.();
       }, 3000);
     };
 
     wsRef.current = ws;
   }, [raffleId, open]);
+
+  // Ref на актуальную версию connectWebSocket (для переподключения из onclose)
+  useEffect(() => {
+    connectWebSocketRef.current = connectWebSocket;
+  }, [connectWebSocket]);
 
   // Инициализация
   useEffect(() => {
@@ -563,7 +558,7 @@ export const AnonymousChat = ({ raffleId, memberId }: AnonymousChatProps) => {
       {/* Поле ввода */}
       <Box
         component="form"
-        onSubmit={handleSubmit(handleSend)}
+        onSubmit={(e) => handleSubmit(handleSend)(e)}
         sx={{
           p: 2,
           borderTop: 1,
