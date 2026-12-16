@@ -24,6 +24,7 @@ type CreateRaffleRequest struct {
 	AvatarURL   string `json:"avatarUrl"` // URL уже загруженного аватара
 	Budget      string `json:"budget"`
 	EventDate   string `json:"eventDate"`
+	IsLocal     bool   `json:"isLocal"`
 }
 
 type RaffleResponse struct {
@@ -35,6 +36,7 @@ type RaffleResponse struct {
 	Budget      string           `json:"budget"`
 	EventDate   *string          `json:"eventDate"`
 	IsDrawn     bool             `json:"isDrawn"`
+	IsLocal     bool             `json:"isLocal"`
 	IsOwner     bool             `json:"isOwner"`
 	OwnerID     string           `json:"ownerId"`
 	Members     []MemberResponse `json:"members"`
@@ -88,6 +90,7 @@ type ParticipantProfileResponse struct {
 
 // Полная информация о получателе подарка
 type GifteeResponse struct {
+	IsLocal        bool    `json:"isLocal"`
 	ID             string  `json:"id"`
 	Name           string  `json:"name"`
 	AvatarURL      *string `json:"avatarUrl"`
@@ -238,6 +241,7 @@ func (h *Handler) CreateRaffle(c *gin.Context) {
 		InviteCode:  inviteCode,
 		Budget:      req.Budget,
 		EventDate:   eventDate,
+		IsLocal:     req.IsLocal,
 		OwnerID:     uid,
 	}
 
@@ -485,6 +489,9 @@ func (h *Handler) JoinRaffle(c *gin.Context) {
 			member.RegionEn = userProfile.RegionEn
 			member.Wishlist = userProfile.Wishlist
 			member.AntiWishlist = userProfile.AntiWishlist
+			if group.IsLocal {
+				clearContactFields(&member)
+			}
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -509,6 +516,14 @@ func (h *Handler) JoinRaffle(c *gin.Context) {
 }
 
 var errAlreadyMember = errors.New("already a member")
+
+// clearContactFields removes phone and all address fields from a member.
+// Local (in-person) raffles never store or expose contact details.
+func clearContactFields(m *models.Member) {
+	m.Phone = nil
+	m.AddressLine1, m.AddressLine2, m.City, m.Region, m.PostalCode, m.Country = nil, nil, nil, nil, nil, nil
+	m.AddressLine1En, m.AddressLine2En, m.CityEn, m.RegionEn = nil, nil, nil, nil
+}
 
 func (h *Handler) DrawNames(c *gin.Context) {
 	userID := c.GetString("userID")
@@ -541,7 +556,7 @@ func (h *Handler) DrawNames(c *gin.Context) {
 			return &apiError{http.StatusBadRequest, "Need at least 3 members to draw"}
 		}
 		for _, m := range members {
-			if !isProfileFilled(m) {
+			if !isProfileFilled(m, group.IsLocal) {
 				return &apiError{http.StatusBadRequest, "All participants must fill their profiles before drawing"}
 			}
 		}
@@ -648,7 +663,11 @@ func (h *Handler) GetMyAssignment(c *gin.Context) {
 }
 
 // isProfileFilled проверяет, заполнен ли профиль участника
-func isProfileFilled(m models.Member) bool {
+func isProfileFilled(m models.Member, isLocal bool) bool {
+	// Очный розыгрыш: от участников ничего не требуется
+	if isLocal {
+		return true
+	}
 	// Считаем профиль заполненным, если есть хотя бы одно из ключевых полей
 	hasAddress := m.AddressLine1 != nil && *m.AddressLine1 != "" &&
 		m.City != nil && *m.City != "" &&
@@ -666,7 +685,7 @@ func (h *Handler) raffleToResponse(g models.Group, currentUserID uuid.UUID) Raff
 			UserID:          m.UserID.String(),
 			Name:            m.User.Name,
 			AvatarURL:       m.User.AvatarURL,
-			IsProfileFilled: isProfileFilled(m),
+			IsProfileFilled: isProfileFilled(m, g.IsLocal),
 		}
 	}
 
@@ -685,6 +704,7 @@ func (h *Handler) raffleToResponse(g models.Group, currentUserID uuid.UUID) Raff
 		Budget:      g.Budget,
 		EventDate:   eventDate,
 		IsDrawn:     g.IsDrawn,
+		IsLocal:     g.IsLocal,
 		IsOwner:     g.OwnerID == currentUserID,
 		OwnerID:     g.OwnerID.String(),
 		Members:     members,
@@ -777,6 +797,12 @@ func (h *Handler) UpdateMyProfile(c *gin.Context) {
 		return
 	}
 
+	var grp models.Group
+	if err := h.DB.Select("id", "is_local").First(&grp, "id = ?", rid).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Raffle not found"})
+		return
+	}
+
 	// Обновить профиль
 	member.Phone = req.Phone
 	member.About = req.About
@@ -792,6 +818,9 @@ func (h *Handler) UpdateMyProfile(c *gin.Context) {
 	member.RegionEn = req.RegionEn
 	member.Wishlist = req.Wishlist
 	member.AntiWishlist = req.AntiWishlist
+	if grp.IsLocal {
+		clearContactFields(&member)
+	}
 
 	if err := h.DB.Save(&member).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update profile"})
@@ -844,7 +873,12 @@ func (h *Handler) GetMyGiftee(c *gin.Context) {
 		return
 	}
 
+	if group.IsLocal {
+		clearContactFields(&giftee)
+	}
+
 	response := GifteeResponse{
+		IsLocal:        group.IsLocal,
 		ID:             giftee.ID.String(),
 		Name:           giftee.User.Name,
 		AvatarURL:      giftee.User.AvatarURL,

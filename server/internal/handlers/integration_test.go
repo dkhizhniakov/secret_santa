@@ -51,6 +51,9 @@ func newEnv(t *testing.T) *itEnv {
 	p.POST("/raffles/:id/draw", h.DrawNames)
 	p.GET("/raffles/:id/my-assignment", h.GetMyAssignment)
 	p.GET("/raffles/:id/my-giftee", h.GetMyGiftee)
+	p.PUT("/raffles/:id/my-profile", h.UpdateMyProfile)
+	p.GET("/profile", h.GetProfile)
+	p.PUT("/profile", h.UpdateProfile)
 	p.DELETE("/raffles/:id/members/:memberId", h.RemoveMember)
 	api.GET("/raffles/:id/chat/ws", h.HandleWebSocket)
 	return &itEnv{t: t, db: db, h: h, hub: hub, r: r}

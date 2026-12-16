@@ -36,6 +36,7 @@ const Dashboard = () => {
   const [inviteCode, setInviteCode] = useState('');
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [joinedRaffleId, setJoinedRaffleId] = useState<string | null>(null);
+  const [joinedRaffleIsLocal, setJoinedRaffleIsLocal] = useState(false);
   const [userProfile, setUserProfile] = useState<ParticipantProfile | null>(null);
 
   const { data: raffles = [], isLoading } = useQuery({
@@ -80,6 +81,7 @@ const Dashboard = () => {
       setInviteCode('');
       // Показать диалог профиля
       setJoinedRaffleId(raffle.id);
+      setJoinedRaffleIsLocal(raffle.isLocal);
       setProfileDialogOpen(true);
     },
   });
@@ -321,6 +323,7 @@ const Dashboard = () => {
           open={profileDialogOpen}
           onClose={handleProfileDialogClose}
           raffleId={joinedRaffleId}
+          hideContactDetails={joinedRaffleIsLocal}
           initialData={userProfile || undefined}
         />
       )}

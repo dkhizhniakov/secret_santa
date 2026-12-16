@@ -192,12 +192,34 @@ const getProfileSchema = (t: TFunction) =>
       ),
   });
 
+const CONTACT_FIELDS = [
+  "phone",
+  "address_line1",
+  "address_line2",
+  "city",
+  "region",
+  "postal_code",
+  "country",
+  "address_line1_en",
+  "address_line2_en",
+  "city_en",
+  "region_en",
+] as const;
+
+const omitContactFields = (data: ProfileFormData): ProfileFormData => {
+  const copy = { ...data };
+  for (const key of CONTACT_FIELDS) delete copy[key];
+  return copy;
+};
+
 interface Props {
   open: boolean;
   onClose: () => void;
   raffleId: string;
   initialData?: Partial<ProfileFormData>;
   isOrganizer?: boolean;
+  // Очный розыгрыш: телефон и адрес не запрашиваются
+  hideContactDetails?: boolean;
 }
 
 export const ParticipantProfileDialog = ({
@@ -206,6 +228,7 @@ export const ParticipantProfileDialog = ({
   raffleId,
   initialData,
   isOrganizer = false,
+  hideContactDetails = false,
 }: Props) => {
   const { t } = useTranslation();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -235,11 +258,16 @@ export const ParticipantProfileDialog = ({
       setIsSubmitting(true);
       setError(null);
 
+      // Очный розыгрыш: телефон и адрес не отправляем вообще, чтобы не затереть
+      // сохранённые в глобальном профиле значения (сервер оставляет без
+      // изменений поля, отсутствующие в запросе).
+      const payload = hideContactDetails ? omitContactFields(data) : data;
+
       // Сохраняем в глобальный профиль
-      await api.updateProfile(data);
+      await api.updateProfile(payload);
 
       // Сохраняем в профиль участника розыгрыша
-      await api.updateMyRaffleProfile(raffleId, data);
+      await api.updateMyRaffleProfile(raffleId, payload);
 
       onClose();
     } catch (err: any) {
@@ -278,7 +306,9 @@ export const ParticipantProfileDialog = ({
             variant="body2"
             sx={{ fontSize: { xs: "0.875rem", sm: "1rem" } }}
           >
-            {isOrganizer
+            {hideContactDetails
+              ? t("participantProfile.subtitleLocal")
+              : isOrganizer
               ? t("participantProfile.organizerSubtitle")
               : t("participantProfile.subtitle")}
           </Typography>
@@ -298,6 +328,7 @@ export const ParticipantProfileDialog = ({
             setValue={setValue}
             watch={watch}
             showPrivacyNotice={false}
+            hideContactDetails={hideContactDetails}
           />
         </form>
       </DialogContent>

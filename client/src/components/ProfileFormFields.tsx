@@ -45,6 +45,8 @@ interface ProfileFormFieldsProps {
   onPhoneChange?: (value: string, info: MuiTelInputInfo) => void;
   showPrivacyNotice?: boolean;
   compact?: boolean;
+  // Скрыть телефон и адресный блок (очный розыгрыш)
+  hideContactDetails?: boolean;
 }
 
 export const ProfileFormFields = ({
@@ -57,6 +59,7 @@ export const ProfileFormFields = ({
   onPhoneChange,
   showPrivacyNotice = true,
   compact = false,
+  hideContactDetails = false,
 }: ProfileFormFieldsProps) => {
   const { t, i18n } = useTranslation();
   const [showEnglishAddress, setShowEnglishAddress] = useState(false);
@@ -157,7 +160,13 @@ export const ProfileFormFields = ({
       {showPrivacyNotice && (
         <Alert severity="info" icon="🔒">
           <span
-            dangerouslySetInnerHTML={{ __html: t("profile.privacyNotice") }}
+            dangerouslySetInnerHTML={{
+              __html: t(
+                hideContactDetails
+                  ? "profile.privacyNoticeLocal"
+                  : "profile.privacyNotice"
+              ),
+            }}
           />
         </Alert>
       )}
@@ -172,48 +181,49 @@ export const ProfileFormFields = ({
         helperText={errors.name?.message}
       />
 
-      {/* Телефон */}
-      <Controller
-        name="phone"
-        control={control}
-        render={({ field, fieldState }) => (
-          <MuiTelInput
-            {...field}
-            value={field.value || ""}
-            onChange={(value, info) => {
-              field.onChange(value);
-              onPhoneChange?.(value, info);
-            }}
-            label={t("profile.phone")}
-            defaultCountry={detectedCountry}
-            preferredCountries={["ES", "RU", "AM"]}
-            langOfCountryName={i18n.language}
-            getFlagElement={(countryCode) => {
-              const FlagComponent = getCountryFlagComponent(countryCode);
-              return FlagComponent ? (
-                <FlagComponent
-                  style={{ width: "24px", height: "16px", borderRadius: "2px" }}
-                />
-              ) : (
-                <Box
-                  component="span"
-                  sx={{
-                    display: "inline-block",
-                    width: "24px",
-                    height: "16px",
-                    bgcolor: "grey.300",
-                    borderRadius: "2px",
-                  }}
-                />
-              );
-            }}
-            MenuProps={{ PaperProps: { style: { maxHeight: 300 } } }}
-            fullWidth
-            error={!!fieldState.error}
-            helperText={fieldState.error?.message}
-          />
-        )}
-      />
+      {!hideContactDetails && (
+        <Controller
+          name="phone"
+          control={control}
+          render={({ field, fieldState }) => (
+            <MuiTelInput
+              {...field}
+              value={field.value || ""}
+              onChange={(value, info) => {
+                field.onChange(value);
+                onPhoneChange?.(value, info);
+              }}
+              label={t("profile.phone")}
+              defaultCountry={detectedCountry}
+              preferredCountries={["ES", "RU", "AM"]}
+              langOfCountryName={i18n.language}
+              getFlagElement={(countryCode) => {
+                const FlagComponent = getCountryFlagComponent(countryCode);
+                return FlagComponent ? (
+                  <FlagComponent
+                    style={{ width: "24px", height: "16px", borderRadius: "2px" }}
+                  />
+                ) : (
+                  <Box
+                    component="span"
+                    sx={{
+                      display: "inline-block",
+                      width: "24px",
+                      height: "16px",
+                      bgcolor: "grey.300",
+                      borderRadius: "2px",
+                    }}
+                  />
+                );
+              }}
+              MenuProps={{ PaperProps: { style: { maxHeight: 300 } } }}
+              fullWidth
+              error={!!fieldState.error}
+              helperText={fieldState.error?.message}
+            />
+          )}
+        />
+      )}
 
       {/* О себе */}
       <TextField
@@ -251,224 +261,228 @@ export const ProfileFormFields = ({
         helperText={errors.anti_wishlist?.message}
       />
 
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 1,
-        }}
-      >
-        <Typography
-          variant="h6"
+      {!hideContactDetails && (
+        <>
+        <Box
           sx={{
-            mt: 0,
-            mb: 0,
-            fontSize: { xs: "1rem", sm: "1.25rem" },
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 1,
           }}
         >
-          📦 {t("profile.addressSection")}
-        </Typography>
-        <FormControlLabel
-          control={
-            <Switch
-              checked={showEnglishAddress}
-              onChange={(e) => setShowEnglishAddress(e.target.checked)}
-              size="small"
-            />
-          }
-          label={
-            <Typography variant="body2" color="text.secondary">
-              🌍 {t("profile.englishVersion")}
-            </Typography>
-          }
-          sx={{ m: 0 }}
-        />
-      </Box>
-
-      {/* Страна */}
-      <Controller
-        name="country"
-        control={control}
-        render={({ field, fieldState }) => (
-          <Autocomplete
-            options={SORTED_COUNTRIES}
-            getOptionLabel={(option) => option.name}
-            value={SORTED_COUNTRIES.find((c) => c.code === field.value) || null}
-            onChange={(_, newValue) => field.onChange(newValue?.code || "")}
-            renderOption={(props, option) => {
-              // eslint-disable-next-line @typescript-eslint/no-unused-vars
-              const { key, ...otherProps } = props as any;
-              return (
-                <li {...otherProps} key={option.code}>
-                  <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
-                    {getCountryFlag(option.code)}
-                    <span>{option.name}</span>
-                  </Box>
-                </li>
-              );
+          <Typography
+            variant="h6"
+            sx={{
+              mt: 0,
+              mb: 0,
+              fontSize: { xs: "1rem", sm: "1.25rem" },
             }}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label={t("profile.country")}
-                error={!!fieldState.error}
-                helperText={fieldState.error?.message}
-                slotProps={{
-                  input: {
-                    ...params.InputProps,
-                    startAdornment: (
-                      <>
-                        {field.value && (
-                          <Box sx={{ display: "flex", mr: 1 }}>
-                            {getCountryFlag(field.value)}
-                          </Box>
-                        )}
-                        {params.InputProps.startAdornment}
-                      </>
-                    ),
-                  },
-                }}
+          >
+            📦 {t("profile.addressSection")}
+          </Typography>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={showEnglishAddress}
+                onChange={(e) => setShowEnglishAddress(e.target.checked)}
+                size="small"
               />
-            )}
+            }
+            label={
+              <Typography variant="body2" color="text.secondary">
+                🌍 {t("profile.englishVersion")}
+              </Typography>
+            }
+            sx={{ m: 0 }}
+          />
+        </Box>
+
+        {/* Страна */}
+        <Controller
+          name="country"
+          control={control}
+          render={({ field, fieldState }) => (
+            <Autocomplete
+              options={SORTED_COUNTRIES}
+              getOptionLabel={(option) => option.name}
+              value={SORTED_COUNTRIES.find((c) => c.code === field.value) || null}
+              onChange={(_, newValue) => field.onChange(newValue?.code || "")}
+              renderOption={(props, option) => {
+                // eslint-disable-next-line @typescript-eslint/no-unused-vars
+                const { key, ...otherProps } = props as any;
+                return (
+                  <li {...otherProps} key={option.code}>
+                    <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
+                      {getCountryFlag(option.code)}
+                      <span>{option.name}</span>
+                    </Box>
+                  </li>
+                );
+              }}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t("profile.country")}
+                  error={!!fieldState.error}
+                  helperText={fieldState.error?.message}
+                  slotProps={{
+                    input: {
+                      ...params.InputProps,
+                      startAdornment: (
+                        <>
+                          {field.value && (
+                            <Box sx={{ display: "flex", mr: 1 }}>
+                              {getCountryFlag(field.value)}
+                            </Box>
+                          )}
+                          {params.InputProps.startAdornment}
+                        </>
+                      ),
+                    },
+                  }}
+                />
+              )}
+            />
+          )}
+        />
+
+        {/* Адрес строка 1 */}
+        <TextField
+          label={t("profile.addressLine1")}
+          placeholder={t("profile.addressLine1Placeholder")}
+          fullWidth
+          {...register("address_line1")}
+          onBlur={handleTransliterate("address_line1", "address_line1_en")}
+          error={!!errors.address_line1}
+          helperText={errors.address_line1?.message || t("profile.addressHelp.line1Help")}
+        />
+
+        {showEnglishAddress && (
+          <TextField
+            label={t("profile.addressLine1En")}
+            placeholder={t("profile.addressLine1EnPlaceholder")}
+            fullWidth
+            {...register("address_line1_en")}
+            autoComplete="nope"
+            error={!!errors.address_line1_en}
+            helperText={errors.address_line1_en?.message || t("profile.autoFilled")}
+            slotProps={{
+              htmlInput: {
+                autoComplete: "chrome-off",
+                "data-form-type": "other",
+              },
+              input: { sx: { bgcolor: "action.hover" } },
+              inputLabel: { shrink: true },
+            }}
           />
         )}
-      />
 
-      {/* Адрес строка 1 */}
-      <TextField
-        label={t("profile.addressLine1")}
-        placeholder={t("profile.addressLine1Placeholder")}
-        fullWidth
-        {...register("address_line1")}
-        onBlur={handleTransliterate("address_line1", "address_line1_en")}
-        error={!!errors.address_line1}
-        helperText={errors.address_line1?.message || t("profile.addressHelp.line1Help")}
-      />
-
-      {showEnglishAddress && (
+        {/* Адрес строка 2 */}
         <TextField
-          label={t("profile.addressLine1En")}
-          placeholder={t("profile.addressLine1EnPlaceholder")}
+          label={t("profile.addressLine2")}
+          placeholder={t("profile.addressLine2Placeholder")}
           fullWidth
-          {...register("address_line1_en")}
-          autoComplete="nope"
-          error={!!errors.address_line1_en}
-          helperText={errors.address_line1_en?.message || t("profile.autoFilled")}
-          slotProps={{
-            htmlInput: {
-              autoComplete: "chrome-off",
-              "data-form-type": "other",
-            },
-            input: { sx: { bgcolor: "action.hover" } },
-            inputLabel: { shrink: true },
-          }}
+          {...register("address_line2")}
+          onBlur={handleTransliterate("address_line2", "address_line2_en")}
+          error={!!errors.address_line2}
+          helperText={errors.address_line2?.message || t("profile.addressHelp.line2Help")}
         />
-      )}
 
-      {/* Адрес строка 2 */}
-      <TextField
-        label={t("profile.addressLine2")}
-        placeholder={t("profile.addressLine2Placeholder")}
-        fullWidth
-        {...register("address_line2")}
-        onBlur={handleTransliterate("address_line2", "address_line2_en")}
-        error={!!errors.address_line2}
-        helperText={errors.address_line2?.message || t("profile.addressHelp.line2Help")}
-      />
+        {showEnglishAddress && (
+          <TextField
+            label={t("profile.addressLine2En")}
+            placeholder={t("profile.addressLine2EnPlaceholder")}
+            fullWidth
+            {...register("address_line2_en")}
+            autoComplete="nope"
+            error={!!errors.address_line2_en}
+            helperText={errors.address_line2_en?.message || t("profile.autoFilled")}
+            slotProps={{
+              htmlInput: {
+                autoComplete: "chrome-off",
+                "data-form-type": "other",
+              },
+              input: { sx: { bgcolor: "action.hover" } },
+              inputLabel: { shrink: true },
+            }}
+          />
+        )}
 
-      {showEnglishAddress && (
+        {/* Город */}
         <TextField
-          label={t("profile.addressLine2En")}
-          placeholder={t("profile.addressLine2EnPlaceholder")}
+          label={t("profile.city")}
+          placeholder={t("profile.cityPlaceholder")}
           fullWidth
-          {...register("address_line2_en")}
-          autoComplete="nope"
-          error={!!errors.address_line2_en}
-          helperText={errors.address_line2_en?.message || t("profile.autoFilled")}
-          slotProps={{
-            htmlInput: {
-              autoComplete: "chrome-off",
-              "data-form-type": "other",
-            },
-            input: { sx: { bgcolor: "action.hover" } },
-            inputLabel: { shrink: true },
-          }}
+          {...register("city")}
+          onBlur={handleTransliterate("city", "city_en")}
+          error={!!errors.city}
+          helperText={errors.city?.message}
         />
-      )}
 
-      {/* Город */}
-      <TextField
-        label={t("profile.city")}
-        placeholder={t("profile.cityPlaceholder")}
-        fullWidth
-        {...register("city")}
-        onBlur={handleTransliterate("city", "city_en")}
-        error={!!errors.city}
-        helperText={errors.city?.message}
-      />
+        {showEnglishAddress && (
+          <TextField
+            label={t("profile.cityEn")}
+            placeholder={t("profile.cityEnPlaceholder")}
+            fullWidth
+            {...register("city_en")}
+            autoComplete="nope"
+            error={!!errors.city_en}
+            helperText={errors.city_en?.message || t("profile.autoFilled")}
+            slotProps={{
+              htmlInput: {
+                autoComplete: "chrome-off",
+                "data-form-type": "other",
+              },
+              input: { sx: { bgcolor: "action.hover" } },
+              inputLabel: { shrink: true },
+            }}
+          />
+        )}
 
-      {showEnglishAddress && (
+        {/* Регион/Область */}
         <TextField
-          label={t("profile.cityEn")}
-          placeholder={t("profile.cityEnPlaceholder")}
+          label={t("profile.region")}
+          placeholder={t("profile.regionPlaceholder")}
           fullWidth
-          {...register("city_en")}
-          autoComplete="nope"
-          error={!!errors.city_en}
-          helperText={errors.city_en?.message || t("profile.autoFilled")}
-          slotProps={{
-            htmlInput: {
-              autoComplete: "chrome-off",
-              "data-form-type": "other",
-            },
-            input: { sx: { bgcolor: "action.hover" } },
-            inputLabel: { shrink: true },
-          }}
+          {...register("region")}
+          onBlur={handleTransliterate("region", "region_en")}
+          error={!!errors.region}
+          helperText={errors.region?.message}
         />
-      )}
 
-      {/* Регион/Область */}
-      <TextField
-        label={t("profile.region")}
-        placeholder={t("profile.regionPlaceholder")}
-        fullWidth
-        {...register("region")}
-        onBlur={handleTransliterate("region", "region_en")}
-        error={!!errors.region}
-        helperText={errors.region?.message}
-      />
+        {showEnglishAddress && (
+          <TextField
+            label={t("profile.regionEn")}
+            placeholder={t("profile.regionEnPlaceholder")}
+            fullWidth
+            {...register("region_en")}
+            error={!!errors.region_en}
+            autoComplete="nope"
+            helperText={errors.region_en?.message || t("profile.autoFilled")}
+            slotProps={{
+              htmlInput: {
+                autoComplete: "chrome-off",
+                "data-form-type": "other",
+              },
+              input: { sx: { bgcolor: "action.hover" } },
+              inputLabel: { shrink: true },
+            }}
+          />
+        )}
 
-      {showEnglishAddress && (
+        {/* Почтовый индекс */}
         <TextField
-          label={t("profile.regionEn")}
-          placeholder={t("profile.regionEnPlaceholder")}
+          label={t("profile.postalCode")}
+          placeholder={t("profile.postalCodePlaceholder")}
           fullWidth
-          {...register("region_en")}
-          error={!!errors.region_en}
-          autoComplete="nope"
-          helperText={errors.region_en?.message || t("profile.autoFilled")}
-          slotProps={{
-            htmlInput: {
-              autoComplete: "chrome-off",
-              "data-form-type": "other",
-            },
-            input: { sx: { bgcolor: "action.hover" } },
-            inputLabel: { shrink: true },
-          }}
+          {...register("postal_code")}
+          error={!!errors.postal_code}
+          helperText={errors.postal_code?.message}
         />
+        </>
       )}
-
-      {/* Почтовый индекс */}
-      <TextField
-        label={t("profile.postalCode")}
-        placeholder={t("profile.postalCodePlaceholder")}
-        fullWidth
-        {...register("postal_code")}
-        error={!!errors.postal_code}
-        helperText={errors.postal_code?.message}
-      />
     </Box>
   );
 };

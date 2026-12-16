@@ -17,6 +17,8 @@ import {
   MenuItem,
   Avatar,
   IconButton,
+  FormControlLabel,
+  Switch,
 } from "@mui/material";
 import ArrowBack from "@mui/icons-material/ArrowBack";
 import PhotoCamera from "@mui/icons-material/PhotoCamera";
@@ -47,6 +49,7 @@ const getCreateRaffleSchema = (t: TFunction) =>
         .optional(),
       currency: z.enum(["RUB", "USD", "EUR"]),
       eventDate: z.string().min(1, t("validation.required")),
+      isLocal: z.boolean(),
     })
     .refine(
       (data) => {
@@ -77,6 +80,7 @@ const CreateRaffle = () => {
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [createdRaffleId, setCreatedRaffleId] = useState<string | null>(null);
+  const [createdRaffleIsLocal, setCreatedRaffleIsLocal] = useState(false);
   const [userProfile, setUserProfile] = useState<ParticipantProfile | null>(
     null
   );
@@ -95,6 +99,7 @@ const CreateRaffle = () => {
       budgetMax: undefined,
       currency: "RUB",
       eventDate: getDefaultEventDate(),
+      isLocal: false,
     },
   });
 
@@ -137,6 +142,7 @@ const CreateRaffle = () => {
     onSuccess: (raffle) => {
       // Показать диалог профиля организатору
       setCreatedRaffleId(raffle.id);
+      setCreatedRaffleIsLocal(!!raffle.isLocal);
       setProfileDialogOpen(true);
     },
     onError: (error: any) => {
@@ -198,6 +204,7 @@ const CreateRaffle = () => {
         avatarUrl,
         budget,
         eventDate: data.eventDate,
+        isLocal: data.isLocal,
       });
     } catch (error: any) {
       setFormError("root", {
@@ -313,6 +320,31 @@ const CreateRaffle = () => {
                   helperText={errors.name?.message}
                   sx={{ mb: 3 }}
                 />
+              )}
+            />
+
+            <Controller
+              name="isLocal"
+              control={control}
+              render={({ field }) => (
+                <Box sx={{ mb: 3 }}>
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={!!field.value}
+                        onChange={(e) => field.onChange(e.target.checked)}
+                      />
+                    }
+                    label={t("createRaffle.localLabel")}
+                  />
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ ml: 6, mt: -0.5 }}
+                  >
+                    {t("createRaffle.localHelp")}
+                  </Typography>
+                </Box>
               )}
             />
 
@@ -456,6 +488,7 @@ const CreateRaffle = () => {
           onClose={handleProfileDialogClose}
           raffleId={createdRaffleId}
           isOrganizer={true}
+          hideContactDetails={createdRaffleIsLocal}
           initialData={userProfile || undefined}
         />
       )}

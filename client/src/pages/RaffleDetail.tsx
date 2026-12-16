@@ -252,6 +252,14 @@ const RaffleDetail = () => {
                     size="small"
                   />
                 )}
+                {raffle.isLocal && (
+                  <Chip
+                    label={t("raffleDetail.localBadge")}
+                    variant="outlined"
+                    size="small"
+                    sx={{ ml: 1 }}
+                  />
+                )}
               </Box>
 
               {raffle.description && (
@@ -375,7 +383,9 @@ const RaffleDetail = () => {
                       >
                         <Typography variant="body2">
                           {t(
-                            "raffleDetail.canEditProfileAfterDraw",
+                            raffle.isLocal
+                              ? "raffleDetail.canEditProfileAfterDrawLocal"
+                              : "raffleDetail.canEditProfileAfterDraw",
                             "Вы можете обновить свой профиль (например, уточнить адрес) для вашего Тайного Санты."
                           )}
                         </Typography>
@@ -542,7 +552,9 @@ const RaffleDetail = () => {
                       >
                         <Typography variant="body2">
                           {t(
-                            "raffleDetail.canEditProfileAfterDraw",
+                            raffle.isLocal
+                              ? "raffleDetail.canEditProfileAfterDrawLocal"
+                              : "raffleDetail.canEditProfileAfterDraw",
                             "Вы можете обновить свой профиль (например, уточнить адрес) для вашего Тайного Санты."
                           )}
                         </Typography>
@@ -660,7 +672,7 @@ const RaffleDetail = () => {
                     >
                       {member.name}
                     </Typography>
-                    {member.isProfileFilled ? (
+                    {raffle.isLocal ? null : member.isProfileFilled ? (
                       <Tooltip title={t("raffleDetail.profileFilled")} arrow>
                         <CheckCircle
                           fontSize="small"
@@ -791,6 +803,7 @@ const RaffleDetail = () => {
           onClose={handleProfileDialogClose}
           raffleId={id}
           isOrganizer={raffle?.isOwner}
+          hideContactDetails={raffle?.isLocal}
           initialData={userProfileData}
         />
       )}
