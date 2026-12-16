@@ -97,6 +97,7 @@ export const createRaffle = async (raffle: {
   avatarUrl?: string;
   budget?: string;
   eventDate?: string;
+  isLocal?: boolean;
 }): Promise<Raffle> => {
   const { data } = await api.post<Raffle>("/raffles", raffle);
   return data;

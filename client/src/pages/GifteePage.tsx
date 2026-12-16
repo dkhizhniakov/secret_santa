@@ -195,118 +195,120 @@ const GifteePage = () => {
         </CardContent>
       </Card>
 
-      {/* Контактная информация */}
-      <Card>
-        <CardContent sx={{ p: { xs: 2, sm: 3, md: 4 } }}>
-          <Typography
-            variant="h6"
-            fontWeight={600}
-            gutterBottom
-            sx={{ fontSize: { xs: "1rem", sm: "1.25rem" } }}
-          >
-            {t("giftee.contactInfo")}
-          </Typography>
-          <Alert severity="info" sx={{ mb: { xs: 2, sm: 3 } }}>
-            {t("giftee.privacyNotice")}
-          </Alert>
+      {/* Контактная информация (не для очных розыгрышей) */}
+      {!giftee.isLocal && (
+        <Card>
+          <CardContent sx={{ p: { xs: 2, sm: 3, md: 4 } }}>
+            <Typography
+              variant="h6"
+              fontWeight={600}
+              gutterBottom
+              sx={{ fontSize: { xs: "1rem", sm: "1.25rem" } }}
+            >
+              {t("giftee.contactInfo")}
+            </Typography>
+            <Alert severity="info" sx={{ mb: { xs: 2, sm: 3 } }}>
+              {t("giftee.privacyNotice")}
+            </Alert>
 
-          {/* Телефон */}
-          {giftee.phone && (
-            <Box sx={{ mb: 3 }}>
-              <Box
-                sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}
-              >
-                <Phone fontSize="small" color="action" />
-                <Typography fontWeight={600}>{t("profile.phone")}</Typography>
+            {/* Телефон */}
+            {giftee.phone && (
+              <Box sx={{ mb: 3 }}>
+                <Box
+                  sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}
+                >
+                  <Phone fontSize="small" color="action" />
+                  <Typography fontWeight={600}>{t("profile.phone")}</Typography>
+                </Box>
+                <Typography>{giftee.phone}</Typography>
               </Box>
-              <Typography>{giftee.phone}</Typography>
-            </Box>
-          )}
+            )}
 
-          {/* Адрес */}
-          {(giftee.address_line1 || giftee.city || giftee.country) && (
-            <Box>
-              <Box
-                sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}
-              >
-                <LocationOn fontSize="small" color="action" />
-                <Typography fontWeight={600}>
-                  {t("giftee.deliveryAddress")}
-                </Typography>
-              </Box>
+            {/* Адрес */}
+            {(giftee.address_line1 || giftee.city || giftee.country) && (
+              <Box>
+                <Box
+                  sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}
+                >
+                  <LocationOn fontSize="small" color="action" />
+                  <Typography fontWeight={600}>
+                    {t("giftee.deliveryAddress")}
+                  </Typography>
+                </Box>
 
-              <Box sx={{ mb: 2 }}>
-                <Typography variant="body2" color="text.secondary" gutterBottom>
-                  {t("giftee.localAddress")}
-                </Typography>
-                {giftee.address_line1 && (
-                  <Typography>{giftee.address_line1}</Typography>
-                )}
-                {giftee.address_line2 && (
-                  <Typography>{giftee.address_line2}</Typography>
-                )}
-                {giftee.city && <Typography>{giftee.city}</Typography>}
-                {giftee.region && <Typography>{giftee.region}</Typography>}
-                {giftee.postal_code && (
-                  <Typography>{giftee.postal_code}</Typography>
-                )}
-                {giftee.country && (
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                    {getCountryFlag(giftee.country)}
-                    <Typography>
-                      {getCountryNativeName(giftee.country)}
-                    </Typography>
-                  </Box>
-                )}
-              </Box>
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="body2" color="text.secondary" gutterBottom>
+                    {t("giftee.localAddress")}
+                  </Typography>
+                  {giftee.address_line1 && (
+                    <Typography>{giftee.address_line1}</Typography>
+                  )}
+                  {giftee.address_line2 && (
+                    <Typography>{giftee.address_line2}</Typography>
+                  )}
+                  {giftee.city && <Typography>{giftee.city}</Typography>}
+                  {giftee.region && <Typography>{giftee.region}</Typography>}
+                  {giftee.postal_code && (
+                    <Typography>{giftee.postal_code}</Typography>
+                  )}
+                  {giftee.country && (
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                      {getCountryFlag(giftee.country)}
+                      <Typography>
+                        {getCountryNativeName(giftee.country)}
+                      </Typography>
+                    </Box>
+                  )}
+                </Box>
 
-              {(giftee.address_line1_en || giftee.city_en) && (
-                <>
-                  <Divider sx={{ my: 2 }} />
-                  <Box>
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      gutterBottom
-                    >
-                      {t("giftee.englishAddress")}
-                    </Typography>
-                    {giftee.address_line1_en && (
-                      <Typography>{giftee.address_line1_en}</Typography>
-                    )}
-                    {giftee.address_line2_en && (
-                      <Typography>{giftee.address_line2_en}</Typography>
-                    )}
-                    {giftee.city_en && (
-                      <Typography>{giftee.city_en}</Typography>
-                    )}
-                    {giftee.region_en && (
-                      <Typography>{giftee.region_en}</Typography>
-                    )}
-                    {giftee.postal_code && (
-                      <Typography>{giftee.postal_code}</Typography>
-                    )}
-                    {giftee.country && (
-                      <Box
-                        sx={{ display: "flex", alignItems: "center", gap: 1 }}
+                {(giftee.address_line1_en || giftee.city_en) && (
+                  <>
+                    <Divider sx={{ my: 2 }} />
+                    <Box>
+                      <Typography
+                        variant="body2"
+                        color="text.secondary"
+                        gutterBottom
                       >
-                        {getCountryFlag(giftee.country)}
-                        <Typography>
-                          {getCountryEnglishName(giftee.country)}
-                        </Typography>
-                      </Box>
-                    )}
-                  </Box>
-                </>
-              )}
-            </Box>
-          )}
+                        {t("giftee.englishAddress")}
+                      </Typography>
+                      {giftee.address_line1_en && (
+                        <Typography>{giftee.address_line1_en}</Typography>
+                      )}
+                      {giftee.address_line2_en && (
+                        <Typography>{giftee.address_line2_en}</Typography>
+                      )}
+                      {giftee.city_en && (
+                        <Typography>{giftee.city_en}</Typography>
+                      )}
+                      {giftee.region_en && (
+                        <Typography>{giftee.region_en}</Typography>
+                      )}
+                      {giftee.postal_code && (
+                        <Typography>{giftee.postal_code}</Typography>
+                      )}
+                      {giftee.country && (
+                        <Box
+                          sx={{ display: "flex", alignItems: "center", gap: 1 }}
+                        >
+                          {getCountryFlag(giftee.country)}
+                          <Typography>
+                            {getCountryEnglishName(giftee.country)}
+                          </Typography>
+                        </Box>
+                      )}
+                    </Box>
+                  </>
+                )}
+              </Box>
+            )}
 
-          {!giftee.phone && !giftee.address_line1 && !giftee.city && (
-            <Alert severity="warning">{t("giftee.noContactInfo")}</Alert>
-          )}
-        </CardContent>
-      </Card>
+            {!giftee.phone && !giftee.address_line1 && !giftee.city && (
+              <Alert severity="warning">{t("giftee.noContactInfo")}</Alert>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Плавающий чат */}
       {raffle && currentUser && (

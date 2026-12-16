@@ -59,6 +59,7 @@ type Group struct {
 	OwnerID     uuid.UUID `gorm:"type:uuid;not null"`
 	Owner       User      `gorm:"foreignKey:OwnerID"`
 	IsDrawn     bool      `gorm:"default:false"`
+	IsLocal     bool      `gorm:"default:false;not null"` // очный розыгрыш: адрес не нужен
 	Members     []Member
 	CreatedAt   time.Time
 	UpdatedAt   time.Time

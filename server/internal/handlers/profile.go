@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"secret-santa/internal/models"
@@ -109,7 +110,9 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	userID := c.GetString("userID")
 
 	var req ProfileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var present map[string]json.RawMessage
+	body, err := c.GetRawData()
+	if err != nil || json.Unmarshal(body, &req) != nil || json.Unmarshal(body, &present) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
@@ -237,21 +240,27 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 			return
 		}
 	} else {
-		// Профиль существует - обновляем
-		profile.Phone = req.Phone
-		profile.About = req.About
-		profile.AddressLine1 = req.AddressLine1
-		profile.AddressLine2 = req.AddressLine2
-		profile.City = req.City
-		profile.Region = req.Region
-		profile.PostalCode = req.PostalCode
-		profile.Country = req.Country
-		profile.AddressLine1En = req.AddressLine1En
-		profile.AddressLine2En = req.AddressLine2En
-		profile.CityEn = req.CityEn
-		profile.RegionEn = req.RegionEn
-		profile.Wishlist = req.Wishlist
-		profile.AntiWishlist = req.AntiWishlist
+		// Профиль существует - обновляем. Поле, отсутствующее в теле запроса,
+		// остаётся без изменений; null или "" очищает его.
+		set := func(key string, dst **string, v *string) {
+			if _, ok := present[key]; ok {
+				*dst = v
+			}
+		}
+		set("phone", &profile.Phone, req.Phone)
+		set("about", &profile.About, req.About)
+		set("address_line1", &profile.AddressLine1, req.AddressLine1)
+		set("address_line2", &profile.AddressLine2, req.AddressLine2)
+		set("city", &profile.City, req.City)
+		set("region", &profile.Region, req.Region)
+		set("postal_code", &profile.PostalCode, req.PostalCode)
+		set("country", &profile.Country, req.Country)
+		set("address_line1_en", &profile.AddressLine1En, req.AddressLine1En)
+		set("address_line2_en", &profile.AddressLine2En, req.AddressLine2En)
+		set("city_en", &profile.CityEn, req.CityEn)
+		set("region_en", &profile.RegionEn, req.RegionEn)
+		set("wishlist", &profile.Wishlist, req.Wishlist)
+		set("anti_wishlist", &profile.AntiWishlist, req.AntiWishlist)
 
 		if err := h.DB.Save(&profile).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update profile"})

@@ -74,6 +74,7 @@ export interface Raffle {
   budget: string;
   eventDate: string | null;
   isDrawn: boolean;
+  isLocal: boolean;
   isOwner: boolean;
   ownerId: string;
   members: Member[];
@@ -91,6 +92,7 @@ export type ParticipantProfile = UpdateProfileRequest;
 // Полная информация о получателе подарка
 export interface Giftee {
   id: string;
+  isLocal: boolean;
   name: string;
   avatarUrl?: string | null;
   phone?: string | null;

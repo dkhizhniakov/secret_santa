@@ -271,3 +271,54 @@ func TestMigrate_ConcurrentOnLegacySchema(t *testing.T) {
 		t.Errorf("%d legacy unique constraints remain", n)
 	}
 }
+
+// Legacy groups table (no is_local) must gain is_local boolean NOT NULL DEFAULT false, existing rows false.
+func TestMigrate_LegacyGroupsGainIsLocalDefaultFalse(t *testing.T) {
+	db := newLegacyDB(t)
+	var has int64
+	db.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
+		AND table_name = 'groups' AND column_name = 'is_local'`).Scan(&has)
+	if has != 0 {
+		t.Fatal("fixture unexpectedly already has is_local")
+	}
+	if err := db.Exec(`INSERT INTO users (id, email, password, name) VALUES (gen_random_uuid(), 'o@x', 'p', 'o')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO groups (id, name, invite_code, owner_id)
+		SELECT gen_random_uuid(), 'old', 'oldcode', id FROM users WHERE email = 'o@x'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := database.Migrate(db); err != nil {
+			t.Fatalf("migrate run %d: %v", i+1, err)
+		}
+	}
+	var col struct {
+		DataType   string
+		IsNullable string
+		Default    *string
+	}
+	db.Raw(`SELECT data_type, is_nullable, column_default AS "default" FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'groups' AND column_name = 'is_local'`).Scan(&col)
+	if col.DataType != "boolean" || col.IsNullable != "NO" || col.Default == nil || *col.Default != "false" {
+		t.Fatalf("is_local column wrong: %+v", col)
+	}
+	var g models.Group
+	if err := db.First(&g, "invite_code = ?", "oldcode").Error; err != nil {
+		t.Fatalf("load legacy group: %v", err)
+	}
+	if g.IsLocal {
+		t.Fatal("existing row must have is_local=false")
+	}
+	owner := models.User{}
+	db.First(&owner, "email = ?", "o@x")
+	ng := models.Group{Name: "new", InviteCode: "newcode", OwnerID: owner.ID, IsLocal: true}
+	if err := db.Create(&ng).Error; err != nil {
+		t.Fatal(err)
+	}
+	var back models.Group
+	db.First(&back, "invite_code = ?", "newcode")
+	if !back.IsLocal {
+		t.Fatal("is_local=true not persisted")
+	}
+}
