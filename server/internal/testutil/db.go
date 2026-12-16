@@ -26,6 +26,18 @@ var schemaCounter atomic.Int64
 // TEST_DATABASE_URL is a libpq URL, e.g. postgres://postgres:test@ss-pg:5432/secret_santa_test?sslmode=disable
 func NewDB(t testing.TB) *gorm.DB {
 	t.Helper()
+	return newDB(t, true)
+}
+
+// NewEmptyDB is like NewDB but leaves the isolated schema empty (no migration), so a test can
+// build a legacy schema first.
+func NewEmptyDB(t testing.TB) *gorm.DB {
+	t.Helper()
+	return newDB(t, false)
+}
+
+func newDB(t testing.TB, migrate bool) *gorm.DB {
+	t.Helper()
 	base := getenv("TEST_DATABASE_URL")
 	if base == "" {
 		t.Skip("TEST_DATABASE_URL not set; skipping DB-backed test")
@@ -54,8 +66,10 @@ func NewDB(t testing.TB) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(30)
-	if err := database.Migrate(db); err != nil {
-		t.Fatalf("migrate: %v", err)
+	if migrate {
+		if err := database.Migrate(db); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
 	}
 
 	t.Cleanup(func() {
